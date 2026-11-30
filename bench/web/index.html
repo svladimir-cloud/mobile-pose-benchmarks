@@ -74,7 +74,8 @@
       <option value="custom">Выбрать вручную</option>
     </select>
     <div class="row">
-      <div><label for="source">Источник кадров</label><select id="source"></select></div>
+      <div><label for="source">Источник кадров</label><select id="source"></select>
+        <input type="file" id="localFile" accept="video/*" hidden></div>
       <div id="backendBox"><label for="backend">Бэкенд (для «вручную» и «длительного»)</label><select id="backend"><option value="auto">лучший доступный</option></select></div>
     </div>
     <div id="modelsBox"><label>Модели</label><div class="models" id="models"></div></div>
@@ -96,6 +97,7 @@
         <div><label>Пауза между моделями, с</label><input id="pPause" value="3" inputmode="numeric"></div>
       </div>
     </details>
+    <p class="muted">Источник: <b>видео</b> — одинаковые кадры для всех моделей (рекомендуется для сравнения); <b>видео из галереи</b> — ваша запись, файл никуда не отправляется; <b>камера</b> — живой поток, в кадре должен быть человек в полный рост.</p>
     <p class="muted" id="hint"></p>
     <div class="btns">
       <button id="start">Старт</button>

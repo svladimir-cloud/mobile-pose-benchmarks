@@ -34,6 +34,21 @@ async function init() {
   renderSources();
   renderModels();
   for (const id of ["mode", "source"]) $(id).addEventListener("change", updateMode);
+  // своё видео с телефона: файл не покидает устройство, кадры берутся из него так же, как из тестового ролика
+  $("source").addEventListener("change", () => {
+    const local = $("source").value.startsWith("local:");
+    $("localFile").hidden = !local;
+    if (local && !state.localUrl) { try { $("localFile").click(); } catch { /* браузер требует нажатия на поле */ } }
+  });
+  $("localFile").addEventListener("change", () => {
+    const f = $("localFile").files[0];
+    if (!f) return;
+    if (state.localUrl) URL.revokeObjectURL(state.localUrl);
+    state.localUrl = URL.createObjectURL(f);
+    state.localName = f.name.replace(/\.[^.]+$/, "");
+    const opt = [...$("source").options].find((o) => o.value.startsWith("local:"));
+    opt.text = `видео из галереи: ${f.name}`;
+  });
   $("start").onclick = start;
   $("stop").onclick = () => { state.stop = true; $("stop").disabled = true; };
   $("download").onclick = download;
@@ -69,6 +84,7 @@ function renderSources() {
   for (const m of state.cfg.media.filter((m) => m.kind === "video")) sel.add(new Option(`видео: ${m.name}`, "video:" + m.url));
   sel.add(new Option("камера (фронтальная)", "camera:user"));
   sel.add(new Option("камера (основная)", "camera:environment"));
+  sel.add(new Option("видео из галереи телефона…", "local:"));
   for (const m of state.cfg.media.filter((m) => m.kind === "frames")) sel.add(new Option(`кадры: ${m.name} (${m.count})`, "frames:" + m.url + ":" + m.name));
 }
 
@@ -197,7 +213,10 @@ async function start() {
         await runOne(p, i, plan.length, (b) => runFrames(ctx, p.model, b, { url, name }, params, ui));
       }
     } else {
-      await source.open(kind === "camera" ? { kind, facing: rest[0] } : { kind, url: rest.join(":") });
+      if (kind === "local") {
+        if (!state.localUrl) throw new Error("выберите видео в списке «Источник кадров»");
+        await source.open({ kind: "video", url: state.localUrl, name: "local-" + state.localName });
+      } else await source.open(kind === "camera" ? { kind, facing: rest[0] } : { kind, url: rest.join(":") });
       const m = mode === "long" ? "long" : "speed";
       for (const [i, p] of plan.entries()) {
         if (state.stop) break;

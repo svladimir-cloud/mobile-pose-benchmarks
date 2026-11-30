@@ -21,7 +21,7 @@ export const DEFAULT_PARAMS = {
 // ---------------------------------------------------------------- источники кадров
 export class VideoSource {
   constructor(video) { this.video = video; this.hasRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype; }
-  async open({ kind, url, facing }) {
+  async open({ kind, url, facing, name }) {
     const v = this.video;
     this.kind = kind;
     if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
@@ -33,12 +33,12 @@ export class VideoSource {
       v.srcObject = stream;
       this.facing = facing || "user";
     } else {
-      v.src = abs(url); v.loop = true;
+      v.src = url.startsWith("blob:") ? url : abs(url); v.loop = true;
     }
     v.muted = true; v.playsInline = true;
     await v.play();
     await new Promise((r) => (v.readyState >= 2 ? r() : v.addEventListener("loadeddata", r, { once: true })));
-    this.name = kind === "camera" ? "camera-" + this.facing : url.split("/").pop().replace(/\.[^.]+$/, "");
+    this.name = name || (kind === "camera" ? "camera-" + this.facing : url.split("/").pop().replace(/\.[^.]+$/, ""));
   }
   info() {
     const { w, h } = srcSize(this.video);

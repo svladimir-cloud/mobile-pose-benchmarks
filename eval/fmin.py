@@ -19,19 +19,18 @@ FREQS = [5, 8, 10, 12, 15, 20, 30]
 
 # ---------------------------------------------------------------- чистые функции
 def decimate_indices(t, f_hz, phase_frac=0.0):
-    """Индексы кадров, ближайших к моментам t0 + (phase_frac + n)/f_hz.
-    phase_frac в [0,1) — доля периода прореженной сетки. Кадры не повторяются;
-    момент без кадра ближе чем в полпериода исходной частоты пропускается."""
+    """Индексы кадров для имитации частоты f_hz: каждый k-й кадр, k = (исходная частота)/f_hz
+    (дробный шаг -> ближайший кадр). phase_frac в [0,1) — сдвиг начала в долях шага k.
+    Кадры исходной серии предполагаются равномерными (tools/extract_frames.py)."""
     t = np.asarray(t, float)
     if len(t) < 2:
         return np.arange(len(t))
     base = float(np.median(np.diff(t)))
-    grid = np.arange(t[0] + phase_frac / f_hz, t[-1] + 1e-9, 1.0 / f_hz)
-    idx = np.searchsorted(t, grid)
-    idx = np.clip(idx, 1, len(t) - 1)
-    idx = np.where(np.abs(t[idx - 1] - grid) <= np.abs(t[idx] - grid), idx - 1, idx)
-    ok = np.abs(t[idx] - grid) <= 0.5 * base + 1e-9
-    return np.unique(idx[ok])
+    k = max(1.0, (1.0 / f_hz) / base)
+    off = phase_frac * k
+    n = np.arange(0, int(np.floor((len(t) - 1 - off) / k + 1e-6)) + 1)
+    idx = np.rint(off + n * k).astype(int)
+    return np.unique(np.clip(idx, 0, len(t) - 1))
 
 
 def reps_and_amps(t, kps, joint, side, triple, min_score, smooth_s, th=None,

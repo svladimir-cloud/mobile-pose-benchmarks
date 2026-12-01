@@ -294,7 +294,7 @@ def save_result(doc: dict) -> str:
         path = RAW / name.replace(".json", f"_{i}.json")
         i += 1
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    t = doc.get("timing", {})
+    t = doc.get("timing") or {}
     line = (f"| {doc.get('created_at', '')[:19]} | {doc.get('run_id', '')} | {model.get('id', '')} | "
             f"{model.get('backend_actual') or model.get('backend_requested', '')} | {doc.get('env', '')} / {slug(device)} | "
             f"{doc.get('mode', '')} {doc.get('source', {}).get('name', '')} | {t.get('n_measure', len(doc.get('predictions') or doc.get('frames') or []))} | "

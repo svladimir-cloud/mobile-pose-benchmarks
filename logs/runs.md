@@ -62,3 +62,14 @@
 | 2026-11-27T05:01:35 | 20261127-050135-ahmq | rtmpose-t | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261127-050135_cloud-headless_rtmpose-t_wasm_images.json | ok |
 | 2026-11-27T05:02:14 | 20261127-050214-sjgc | yolov8n-pose | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261127-050214_cloud-headless_yolov8n-pose_wasm_images.json | ok |
 | 2026-11-27T05:04:09 | 20261127-050409-alym | yolo11n-pose | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261127-050409_cloud-headless_yolo11n-pose_wasm_images.json | ok |
+| 2026-11-30T11:15:11 | 20261130-161511-25h0 | movenet-thunder | webgl | desktop / unknown | speed camera-user | 200 | results/raw/20261130-111511_unknown_movenet-thunder_webgl_speed.json | ok |
+| 2026-12-01T07:57:03 | 20261201-125703-oz65 | blazepose-lite | gpu | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-075703_Windows_blazepose-lite_gpu_speed.json | ok |
+| 2026-12-01T07:57:22 | 20261201-125722-3rpa | rtmo-s | webgpu | desktop / Windows | speed exercise-mix | 80 | results/raw/20261201-075722_Windows_rtmo-s_webgpu_speed.json | ok |
+| 2026-12-01T07:58:33 | 20261201-125833-zxuc | yolo11n-pose | webgpu | desktop / Windows | speed exercise-mix | 79 | results/raw/20261201-075833_Windows_yolo11n-pose_webgpu_speed.json | ok |
+| 2026-12-01T07:59:34 | 20261201-125934-e9zf | blazepose-full | gpu | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-075934_Windows_blazepose-full_gpu_speed.json | ok |
+| 2026-12-01T07:59:51 | 20261201-125951-dvpr | movenet-lightning | webgl | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-075951_Windows_movenet-lightning_webgl_speed.json | ok |
+| 2026-12-01T08:00:30 | 20261201-130030-9wp6 | blazepose-heavy | gpu | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-080030_Windows_blazepose-heavy_gpu_speed.json | ok |
+| 2026-12-01T08:00:58 | 20261201-130058-b3sp | movenet-thunder | webgl | desktop / Windows | speed exercise-mix | 139 | results/raw/20261201-080058_Windows_movenet-thunder_webgl_speed.json | ok |
+| 2026-12-01T08:02:13 | 20261201-130213-tzem | rtmpose-t | webgpu | desktop / Windows | speed exercise-mix | 21 | results/raw/20261201-080213_Windows_rtmpose-t_webgpu_speed.json | ok |
+| 2026-12-01T08:03:22 | 20261201-130322-f2k1 | yolov8n-pose | webgpu | desktop / Windows | speed exercise-mix | 47 | results/raw/20261201-080322_Windows_yolov8n-pose_webgpu_speed.json | ok |
+| 2026-12-01T08:04:25 | 20261201-130425-megb | rtmpose-s | webgpu | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-080425_Windows_rtmpose-s_webgpu_speed.json | ok |

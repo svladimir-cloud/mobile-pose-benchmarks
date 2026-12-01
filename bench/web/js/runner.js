@@ -140,7 +140,10 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
   doc.params = { ...params };
   doc.source = source.info();
   let adapter = null;
-  const hiddenWatch = () => { if (document.hidden) doc.validity.hidden_during_run = true; };
+  // Скрытая вкладка: браузер останавливает видео и замедляет страницу -> замер недостоверен.
+  // Прерываем модель сразу; страница (app.js) дождётся возврата на вкладку и перемерит её.
+  let hidden = document.hidden;
+  const hiddenWatch = () => { if (document.hidden) { doc.validity.hidden_during_run = true; hidden = true; } };
   document.addEventListener("visibilitychange", hiddenWatch);
   try {
     adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, source.video);
@@ -152,7 +155,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     ui.phase("прогрев");
     const tw = now();
     let nw = 0;
-    while (nw < params.warmup_frames && now() - tw < params.warmup_max_s * 1000) {
+    while (!hidden && nw < params.warmup_frames && now() - tw < params.warmup_max_s * 1000) {
       const f = await source.next();
       await withTimeout(adapter.estimate(source.video, now()), FRAME_TIMEOUT_MS, "кадр прогрева");
       nw++;
@@ -169,7 +172,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     const minutes = [];
     let minuteStart = start, mLat = [], mFrames = 0;
     let lastUi = 0;
-    while (processed < limitFrames && now() - start < limitMs) {
+    while (!hidden && processed < limitFrames && now() - start < limitMs) {
       const f = pending || (await source.next());
       pending = null;
       if (f.presented !== null && f.presented === lastPresented && processed > 0) continue;
@@ -218,6 +221,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     }
     doc.memory.js_heap_mb_peak = heap || null;
     if (store) doc.frames = frames;
+    if (hidden) { doc.status = "invalid"; doc.error = "вкладка была скрыта во время замера"; }
   } catch (e) {
     doc.status = "failed"; doc.error = String(e && e.message ? e.message : e);
   } finally {

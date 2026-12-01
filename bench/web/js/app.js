@@ -161,10 +161,20 @@ async function runPlan({ plan, kind, source, params, cover, frames, images }) {
         if (state.stop) break;
         const pr = { ...params, order_index: p.order_index ?? i, repeat: p.repeat ?? 1 };
         let doc;
-        if (kind === "frames") doc = await runFrames(ctx, p.model, b, frames, pr, ui);
-        else if (kind === "images") doc = await runImages(ctx, p.model, b, images, pr, ui);
-        else doc = await runRealtime(ctx, p.model, b, source.src, pr, kind, ui);
-        doc.params.seed = params.seed;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          if (kind === "frames") doc = await runFrames(ctx, p.model, b, frames, pr, ui);
+          else if (kind === "images") doc = await runImages(ctx, p.model, b, images, pr, ui);
+          else doc = await runRealtime(ctx, p.model, b, source.src, pr, kind, ui);
+          doc.params.seed = params.seed; doc.params.attempt = attempt;
+          if (doc.status !== "invalid" || state.stop) break;
+          // вкладку скрывали — ждём возврата и перемеряем эту же модель
+          $("coverText").textContent = "Вкладка была свёрнута — эта модель будет перемеряна";
+          $("runSub").textContent = "не переключайтесь на другие окна до конца теста";
+          await waitVisible();
+          await sleep(1500);
+          if (source && source.src.kind === "video") source.src.video.play().catch(() => {});
+          $("coverText").textContent = `Модель ${i + 1} из ${n}`;
+        }
         addResult(doc, true);
         await send(doc);
         if (doc.status === "ok" || !p.fallback) break;
@@ -186,6 +196,11 @@ async function runPlan({ plan, kind, source, params, cover, frames, images }) {
     try { if (state.wakeLock) await state.wakeLock.release(); } catch { /* нет */ }
     window.__mpbDone = true;
   }
+}
+
+function waitVisible() {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((r) => { const f = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", f); r(); } }; document.addEventListener("visibilitychange", f); });
 }
 
 function openSource(spec) {

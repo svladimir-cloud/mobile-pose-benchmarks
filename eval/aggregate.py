@@ -46,6 +46,9 @@ def perf_row(res, raw_file=""):
         ratio = f10 / f1
     wp = cap.get("webgpu")
     status = res.get("status", "failed")
+    # вкладку скрывали — браузер останавливает видео и замедляет страницу: замер недостоверен
+    if status == "ok" and (res.get("validity") or {}).get("hidden_during_run"):
+        status, res = "invalid", {**res, "error": "вкладка была скрыта во время замера"}
     if status != "ok":
         status = f"failed: {res.get('error') or 'причина не указана'}"
     bat = d.get("battery")

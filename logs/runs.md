@@ -153,3 +153,6 @@
 | 2026-12-01T12:45:06 | 20261201-174506-320d | movenet-lightning | webgl | phone / Samsung-S24-FE-SM-S721B-DS | speed camera-user | 601 | results/raw/20261201-124506_Samsung-S24-FE-SM-S721B-DS_movenet-lightning_webgl_speed.json | ok |
 | 2026-12-01T12:45:32 | 20261201-174532-shnx | movenet-thunder | webgl | phone / Samsung-S24-FE-SM-S721B-DS | speed camera-user | 600 | results/raw/20261201-124532_Samsung-S24-FE-SM-S721B-DS_movenet-thunder_webgl_speed.json | ok |
 | 2026-12-01T12:45:56 | 20261201-174556-afdl | rtmpose-t | wasm | phone / Samsung-S24-FE-SM-S721B-DS | speed camera-user | 190 | results/raw/20261201-124556_Samsung-S24-FE-SM-S721B-DS_rtmpose-t_wasm_speed.json | ok |
+| 2026-12-01T13:34:28 | 20261201-133428-jviz | yolo26n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-133428_cloud-headless_yolo26n-pose-320_wasm_images.json | ok |
+| 2026-12-01T13:37:14 | 20261201-133714-b39z | rtmo-s-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-133714_cloud-headless_rtmo-s-320_wasm_images.json | ok |
+| 2026-12-01T13:42:30 | 20261201-134230-bvr8 | yolov8n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-134230_cloud-headless_yolov8n-pose-320_wasm_images.json | ok |

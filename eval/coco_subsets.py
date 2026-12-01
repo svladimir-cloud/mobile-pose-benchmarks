@@ -3,10 +3,11 @@
   python eval/coco_subsets.py --raw results/raw --env desktop-headless --out data/accuracy_coco_subsets.csv
 
 Подвыборки:
-  all    — все 921 изображение;
-  found  — изображения, где человека нашли ВСЕ сравниваемые модели (--base-models; по умолчанию
-           10 моделей основного набора) — AP без влияния пропусков, только качество точек;
-  large  — изображения, где рамка человека по разметке не ниже --min-height (0,5) высоты кадра.
+  all921 — все 921 изображение (правило RTMPose: ≥ 1 размеченной точки) — для сравнения с публикациями;
+  kp     — основной набор: у человека размечено не меньше --min-keypoints (10) точек из 17 (657 изобр.);
+  found  — из kp: изображения, где человека нашли ВСЕ модели --base-models (по умолчанию 10 моделей
+           основного набора) — AP без влияния пропусков, только качество точек;
+  large  — из kp: рамка человека по разметке не ниже --min-height (0,5) высоты кадра.
 Для каждой модели берётся последний полный (921 предсказание) прогон mode=images в окружении --env.
 """
 from __future__ import annotations
@@ -42,6 +43,7 @@ def main(argv=None):
     ap.add_argument("--gt", default="datasets/coco/single_person_gt.json")
     ap.add_argument("--base-models", default=",".join(BASE))
     ap.add_argument("--min-height", type=float, default=0.5)
+    ap.add_argument("--min-keypoints", type=int, default=10)
     ap.add_argument("--boot", type=int, default=1000)
     ap.add_argument("--out", default="")
     a = ap.parse_args(argv)
@@ -51,9 +53,12 @@ def main(argv=None):
     base = [m for m in a.base_models.split(",") if m in runs]
     found = set.intersection(*[{p["image_id"] for p in runs[m][1]["predictions"] if p["kps"]} for m in base])
     imgs = {i["id"]: i for i in gt["images"]}
-    large = {an["image_id"] for an in gt["annotations"] if an["bbox"][3] >= a.min_height * imgs[an["image_id"]]["height"]}
-    subsets = {"all": set(imgs), "found": found, "large": large}
-    print(f"изображений: all {len(imgs)}, found {len(found)} (базовых моделей {len(base)}), large {len(large)}", file=sys.stderr)
+    kp = {an["image_id"] for an in gt["annotations"] if an["num_keypoints"] >= a.min_keypoints}
+    large = {an["image_id"] for an in gt["annotations"] if an["bbox"][3] >= a.min_height * imgs[an["image_id"]]["height"]} & kp
+    found = found & kp
+    subsets = {"all921": set(imgs), f"kp{a.min_keypoints}": kp, "found": found, "large": large}
+    print(f"изображений: all {len(imgs)}, kp{a.min_keypoints} {len(kp)}, found {len(found)} "
+          f"(базовых моделей {len(base)}), large {len(large)}", file=sys.stderr)
     rows = []
     for mid in sorted(runs):
         f, d = runs[mid]

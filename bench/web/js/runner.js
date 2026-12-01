@@ -25,6 +25,8 @@ export class VideoSource {
     const v = this.video;
     this.kind = kind;
     if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
+    // очистить прежний источник: иначе до запуска камеры и после её остановки виден кадр тестового ролика
+    v.pause(); v.removeAttribute("src"); v.load();
     if (kind === "camera") {
       // без жёстких width/height: иначе браузер пережимает портретный кадр (урок lfk-bench)
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -68,7 +70,7 @@ export class VideoSource {
   close() {
     const v = this.video;
     if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
-    v.pause();
+    v.pause(); v.removeAttribute("src"); v.load();   // после теста элемент пустой (чёрный), кадров ролика не видно
   }
 }
 

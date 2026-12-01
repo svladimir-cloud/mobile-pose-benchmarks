@@ -73,3 +73,16 @@
 | 2026-12-01T08:02:13 | 20261201-130213-tzem | rtmpose-t | webgpu | desktop / Windows | speed exercise-mix | 21 | results/raw/20261201-080213_Windows_rtmpose-t_webgpu_speed.json | ok |
 | 2026-12-01T08:03:22 | 20261201-130322-f2k1 | yolov8n-pose | webgpu | desktop / Windows | speed exercise-mix | 47 | results/raw/20261201-080322_Windows_yolov8n-pose_webgpu_speed.json | ok |
 | 2026-12-01T08:04:25 | 20261201-130425-megb | rtmpose-s | webgpu | desktop / Windows | speed exercise-mix | 200 | results/raw/20261201-080425_Windows_rtmpose-s_webgpu_speed.json | ok |
+| 2026-12-01T08:10:32 | 20261201-131032-vyfh | blazepose-heavy | gpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081032_Lenovo-ideapad-L340_blazepose-heavy_gpu_speed.json | ok |
+| 2026-12-01T08:10:56 | 20261201-131056-cywz | rtmo-s | webgpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 81 | results/raw/20261201-081056_Lenovo-ideapad-L340_rtmo-s_webgpu_speed.json | ok |
+| 2026-12-01T08:12:03 | 20261201-131203-cl1a | movenet-thunder | webgl | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081203_Lenovo-ideapad-L340_movenet-thunder_webgl_speed.json | ok |
+| 2026-12-01T08:12:26 | 20261201-131226-9izp | rtmpose-t | webgpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081226_Lenovo-ideapad-L340_rtmpose-t_webgpu_speed.json | ok |
+| 2026-12-01T08:13:01 | 20261201-131301-t1hd | blazepose-lite | gpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081301_Lenovo-ideapad-L340_blazepose-lite_gpu_speed.json | ok |
+| 2026-12-01T08:13:13 | 20261201-131313-iw26 | blazepose-full | gpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081313_Lenovo-ideapad-L340_blazepose-full_gpu_speed.json | ok |
+| 2026-12-01T08:13:26 | 20261201-131326-o92y | yolov8n-pose | webgpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 162 | results/raw/20261201-081326_Lenovo-ideapad-L340_yolov8n-pose_webgpu_speed.json | ok |
+| 2026-12-01T08:14:22 | 20261201-131422-sjfy | rtmpose-s | webgpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081422_Lenovo-ideapad-L340_rtmpose-s_webgpu_speed.json | ok |
+| 2026-12-01T08:14:53 | 20261201-131453-rt07 | movenet-lightning | webgl | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 200 | results/raw/20261201-081453_Lenovo-ideapad-L340_movenet-lightning_webgl_speed.json | ok |
+| 2026-12-01T08:15:05 | 20261201-131505-g170 | yolo11n-pose | webgpu | desktop / Lenovo-ideapad-L340 | speed exercise-mix | 169 | results/raw/20261201-081505_Lenovo-ideapad-L340_yolo11n-pose_webgpu_speed.json | ok |
+| 2026-12-01T08:22:59 | 20261201-132259-15g0 | blazepose-lite | gpu | desktop / Lenovo-ideapad-L340 | speed camera-user | 388 | results/raw/20261201-082259_Lenovo-ideapad-L340_blazepose-lite_gpu_speed.json | ok |
+| 2026-12-01T08:23:24 | 20261201-132324-dz9c | movenet-lightning | webgl | desktop / Lenovo-ideapad-L340 | speed camera-user | 513 | results/raw/20261201-082324_Lenovo-ideapad-L340_movenet-lightning_webgl_speed.json | ok |
+| 2026-12-01T08:23:46 | 20261201-132346-ybko | blazepose-full | gpu | desktop / Lenovo-ideapad-L340 | speed camera-user | 455 | results/raw/20261201-082346_Lenovo-ideapad-L340_blazepose-full_gpu_speed.json | ok |

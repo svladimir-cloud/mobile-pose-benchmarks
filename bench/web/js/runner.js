@@ -6,6 +6,8 @@ import { Loader, SKELETON, abs, now, round, sleep, srcSize, summarize } from "./
 // Тайм-ауты: загрузка+инициализация 60 с (R4.4), один кадр 30 с. Зависшая конфигурация -> status=failed,
 // матрица продолжается со следующей.
 export const LOAD_TIMEOUT_MS = 60000, FRAME_TIMEOUT_MS = 30000;
+// первый кадр на WebGL в Safari включает компиляцию шейдеров: на iPhone до 50 с (замеры 01.12.2026)
+export const FIRST_FRAME_TIMEOUT_MS = 120000;
 function withTimeout(p, ms, what) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`тайм-аут ${ms / 1000} с: ${what}`)), ms); })])
@@ -111,9 +113,20 @@ function baseDoc(ctx, model, backend, mode) {
   };
 }
 
-async function setupAdapter(ctx, doc, model, backend, adapterOpts, firstSrc) {
-  const loader = new Loader();
-  const adapter = await withTimeout(createAdapter(model, backend, adapterOpts, loader, ctx.models), LOAD_TIMEOUT_MS, "загрузка и инициализация");
+// Тайм-аут инициализации без учёта времени скачивания (скачивание обрывается только при остановке сети).
+function initTimeout(p, loader, ms) {
+  const t0 = now();
+  let timer;
+  return Promise.race([p, new Promise((_, rej) => {
+    timer = setInterval(() => {
+      if (!loader.busy && now() - t0 - loader.busyMs > ms) rej(new Error(`тайм-аут ${ms / 1000} с: инициализация модели`));
+    }, 500);
+  })]).finally(() => clearInterval(timer));
+}
+
+async function setupAdapter(ctx, doc, model, backend, adapterOpts, firstSrc, ui) {
+  const loader = new Loader((got, total) => ui && ui.download && ui.download(got, total));
+  const adapter = await initTimeout(createAdapter(model, backend, adapterOpts, loader, ctx.models), loader, LOAD_TIMEOUT_MS);
   const ls = loader.summary();
   Object.assign(doc.model, {
     runtime_version: adapter.meta.runtime_version || ctx.versions[model.runtime] || "",
@@ -124,7 +137,7 @@ async function setupAdapter(ctx, doc, model, backend, adapterOpts, firstSrc) {
   });
   if (ctx.versions[vendorKey(model.runtime)]) doc.model.runtime_version = ctx.versions[vendorKey(model.runtime)];
   const t0 = now();
-  await withTimeout(adapter.estimate(firstSrc, now()), LOAD_TIMEOUT_MS, "первый кадр");
+  await withTimeout(adapter.estimate(firstSrc, now()), FIRST_FRAME_TIMEOUT_MS, "первый кадр");
   doc.cold_start = {
     download_ms: ls.download_ms, download_bytes: ls.download_bytes, from_cache: ls.from_cache,
     init_ms: round(adapter.initMs, 1), first_infer_ms: round(now() - t0, 1),
@@ -148,7 +161,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
   const hiddenWatch = () => { if (document.hidden) { doc.validity.hidden_during_run = true; hidden = true; } };
   document.addEventListener("visibilitychange", hiddenWatch);
   try {
-    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, source.video);
+    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, source.video, ui);
     const store = params.store_frames && source.kind !== "camera";
     const frames = [];
     const lat = [], e2e = [];
@@ -256,7 +269,7 @@ export async function runFrames(ctx, model, backend, set, params, ui) {
     doc.source = { kind: "frames", name: set.name, width: meta.width, height: meta.height, fps: meta.fps, facing: null };
     let next = loadImage(base + files[0]);
     const first = await next;
-    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, first);
+    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, first, ui);
     adapter.reset();
     const frames = [], lat = [];
     for (let i = 0; i < files.length; i++) {
@@ -288,7 +301,7 @@ export async function runImages(ctx, model, backend, items, params, ui) {
   try {
     let next = loadImage(abs("coco/" + items[0].file_name));
     const first = await next;
-    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "image", detInterval: 1 }, first);
+    adapter = await setupAdapter(ctx, doc, model, backend, { mode: "image", detInterval: 1 }, first, ui);
     const preds = [], lat = [];
     for (let i = 0; i < items.length; i++) {
       const im = i === 0 ? first : await next;

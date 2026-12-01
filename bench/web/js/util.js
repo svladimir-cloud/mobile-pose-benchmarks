@@ -55,27 +55,58 @@ export function shuffle(arr, seed) {
 }
 
 // Загрузка файла модели с замером времени и признаком «из кэша» (Resource Timing)
-export async function fetchTimed(url) {
+// Загрузка файла модели потоком: замер времени, признак «из кэша», прогресс (для медленной сети).
+// stallMs — обрыв, если данные не приходят столько миллисекунд подряд.
+export async function fetchTimed(url, onProgress, stallMs = 45000) {
   const t0 = now();
-  const resp = await fetch(url, { cache: "default" });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${url}`);
-  const buffer = await resp.arrayBuffer();
-  const ms = now() - t0;
-  const abs = new URL(url, location.href).href;
-  const entries = performance.getEntriesByName(abs);
-  const e = entries[entries.length - 1];
-  // через service worker (GitHub Pages) Resource Timing не различает кэш и сеть -> null
-  const viaSw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
-  const fromCache = e && !viaSw ? e.transferSize === 0 && e.decodedBodySize > 0 : null;
-  return { buffer, ms, bytes: buffer.byteLength, fromCache, url };
+  const ctrl = new AbortController();
+  let last = now(), timer = setInterval(() => { if (now() - last > stallMs) ctrl.abort(); }, 1000);
+  try {
+    const resp = await fetch(url, { cache: "default", signal: ctrl.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${url}`);
+    const total = Number(resp.headers.get("content-length")) || 0;
+    let buffer;
+    if (resp.body && resp.body.getReader) {
+      const reader = resp.body.getReader(), parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); got += value.byteLength; last = now();
+        if (onProgress) onProgress(got, total);
+      }
+      const out = new Uint8Array(got);
+      let off = 0;
+      for (const p of parts) { out.set(p, off); off += p.byteLength; }
+      buffer = out.buffer;
+    } else buffer = await resp.arrayBuffer();
+    const ms = now() - t0;
+    const abs = new URL(url, location.href).href;
+    const entries = performance.getEntriesByName(abs);
+    const e = entries[entries.length - 1];
+    // через service worker (GitHub Pages) Resource Timing не различает кэш и сеть -> null
+    const viaSw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+    const fromCache = e && !viaSw ? e.transferSize === 0 && e.decodedBodySize > 0 : null;
+    return { buffer, ms, bytes: buffer.byteLength, fromCache, url };
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new Error(`сеть: нет данных ${stallMs / 1000} с (${url.split("/").pop()})`);
+    throw e;
+  } finally { clearInterval(timer); }
 }
 
+// Загрузчик файлов одной модели. Время скачивания учитывается отдельно: тайм-аут инициализации
+// (runner.js) не должен срабатывать из-за медленной сети.
 export class Loader {
-  constructor() { this.files = []; }
+  constructor(onProgress) { this.files = []; this.onProgress = onProgress; this.busy = false; this.busyMs = 0; this.doneBytes = 0; }
   async get(url) {
-    const r = await fetchTimed(url);
-    this.files.push(r);
-    return r.buffer;
+    this.busy = true;
+    const t0 = now();
+    try {
+      const r = await fetchTimed(url, (got, total) => this.onProgress && this.onProgress(this.doneBytes + got, total ? this.doneBytes + total : 0));
+      this.files.push(r);
+      this.doneBytes += r.bytes;
+      return r.buffer;
+    } finally { this.busy = false; this.busyMs += now() - t0; }
   }
   summary() {
     return {

@@ -28,6 +28,16 @@
 - **eval/** (агент eval, 39 тестов): COCO-SinglePerson — **921 изображение** (правило: ровно одна аннотация person, iscrowd=0, ≥ 1 точки; с `--min-keypoints 0` — 1045, как у авторов RTMPose), AP/PCK/ошибки/KMR(τ)/FMR с бутстрепом; повторы, амплитуда, CKMR, разрывы, L/R; f_min; J_acc с фильтром 1€; сводка пригодности по устройствам; `eval/parity.py` — сверка браузер/Python.
 - **Проверка в облаке** (headless Chromium, `env=desktop-headless`, не результат телефонов): все 10 моделей работают на CPU-бэкендах; `crossOriginIsolated` = да, ONNX Runtime — 4 потока WASM, TF.js — 2.
 
+## Первые замеры на устройствах (01.12.2026, основной тест на ролике `exercise-mix`)
+
+POCO X8 Pro (Android 16, Яндекс Браузер), iPhone 16, iPhone 17 (Safari 27.2), iPhone 11 Pro Max (iOS 18.7, без WebGPU), ноутбук Lenovo ideapad L340. Сводка — `docs/perf_devices_2026-12-01.md`, `data/perf_devices_2026-12-01.csv`.
+- BlazePose Lite/Full и MoveNet Lightning: ≥ 10 кадр/с на всех телефонах (обычно 25–30, упор в 30 кадр/с ролика); BlazePose Heavy 11–28.
+- Двухэтапные/ONNX-модели: RTMPose-t 4–14 кадр/с (≥ 10 только iPhone 17 и iPhone 11 на WASM), RTMPose-s 3–10, YOLO 2,5–10, RTMO-s 1–4.
+- На POCO X8 Pro ONNX-модели на WebGPU (Mali) — 3–4 кадр/с; на iPhone 11 те же модели на многопоточном WASM быстрее, чем WebGPU на iPhone 16 — нужна полная матрица бэкендов.
+- ORT WebGL не загружает RTMO-s (int64) и YOLO (Split opset 17) — результат, а не ошибка стенда.
+- iPhone 17: часть моделей не загрузилась из-за медленной сети (0,2–0,8 МБ/с) и тайм-аута 60 с на загрузку+инициализацию. Исправлено: скачивание без тайм-аута (обрыв только при остановке сети на 45 с), 60 с — на инициализацию, 120 с — на первый кадр (компиляция шейдеров WebGL в Safari до 50 с).
+- UA на iOS 26+ показывает «iOS 18.7» (замороженная строка Apple); реальную версию брать по версии Safari.
+
 ## Сверка браузер/Python (R1.5), 300 изображений COCO-SinglePerson
 
 Сырые файлы — `results/raw/*cloud-headless*_images.json` и `*python*_images.json`; расчёт — `eval/coco_eval.py`, `eval/parity.py`.

@@ -143,6 +143,7 @@ async function runPlan({ plan, kind, source, params, cover, frames, images }) {
   };
   const ui = {
     overlay: $("overlay"),
+    download: (got, total) => show(0.1 * (total ? got / total : 0), `загрузка модели: ${(got / 1e6).toFixed(1)}${total ? " из " + (total / 1e6).toFixed(1) : ""} МБ`),
     phase: (t) => show(t === "прогрев" ? 0.1 : 0.15, t === "прогрев" ? "подготовка модели…" : "замер…"),
     progress: (p) => {
       const f = p.total ? p.processed / p.total : Math.max(p.processed / (p.limitFrames || Infinity), p.elapsed * 1000 / (p.limitMs || Infinity));

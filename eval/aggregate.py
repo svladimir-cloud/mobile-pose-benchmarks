@@ -69,6 +69,7 @@ def perf_row(res, raw_file=""):
         "fps_min1": f1, "fps_min10": f10, "fps_ratio_10_1": ratio,
         "battery_pct": bat.get("level") * 100 if isinstance(bat, dict) and bat.get("level") is not None else None,
         "temp_c": d.get("temp_c_start"), "status": status, "mode": res.get("mode"),
+        "source": _g(res, "source", "kind"),
         "model_fps": t.get("model_fps"), "e2e_latency_p95_ms": _g(t, "e2e_latency_ms", "p95"),
     })
     return r
@@ -93,7 +94,8 @@ def build_pairs(rows, exercises=(), fmin=10.0, amp_thr=5.0):
     """Список пар (устройство, env, модель): лучший бэкенд (макс. e2e_fps среди ok) и вердикты."""
     groups = {}
     for r in rows:
-        groups.setdefault((r["device"], r["env"], r["model"], r["variant"]), []).append(r)
+        # видео и камера — разные условия: сводим отдельно
+        groups.setdefault((r["device"], r["env"], r["model"], r["variant"], r.get("source") or "video"), []).append(r)
     ex_by = {}
     for ex in exercises:
         k = ex.get("run") or {}
@@ -108,10 +110,10 @@ def build_pairs(rows, exercises=(), fmin=10.0, amp_thr=5.0):
         e2e = _num(best["e2e_fps_median"]) if best else None
         fast = (e2e >= fmin) if e2e is not None else (False if works else None)
         acc = None
-        exs = [v for b, v in ex_by.get(key, []) if v is not None and (best is None or b in (None, best["backend"]))]
+        exs = [v for b, v in ex_by.get(key[:4], []) if v is not None and (best is None or b in (None, best["backend"]))]
         if exs:
             acc = all(exs)
-        out.append({"device": key[0], "env": key[1], "model": key[2], "variant": key[3],
+        out.append({"device": key[0], "env": key[1], "model": key[2], "variant": key[3], "source": key[4],
                     "best": best, "works": works, "fast": fast, "accurate": acc,
                     "fail_reasons": sorted({r["status"] for r in rs if r["status"] != "ok"}),
                     "n_files": len(rs)})
@@ -141,8 +143,8 @@ def render_markdown(pairs, fmin=10.0, amp_thr=5.0, summary_env="phone"):
          f"достаточно точно — по результатам exercise.py: ошибка числа повторов 0 и MAE амплитуды <= {amp_thr:g}° "
          "(н/д — результатов нет). Лучший бэкенд — по наибольшему e2e_fps среди прогонов ok. "
          "Строки с env=desktop-headless — проверка стенда, не результат телефонов.", ""]
-    L += ["| Устройство | env | Модель | Лучший бэкенд | model_fps | e2e_fps | p95, мс | fps 10-я/1-я | Холодный старт, с | Работает | Достаточно быстро | Достаточно точно |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["| Устройство | env | Источник | Модель | Лучший бэкенд | model_fps | e2e_fps | p95, мс | fps 10-я/1-я | Холодный старт, с | Работает | Достаточно быстро | Достаточно точно |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for p in pairs:
         b = p["best"]
         if b:
@@ -154,9 +156,10 @@ def render_markdown(pairs, fmin=10.0, amp_thr=5.0, summary_env="phone"):
             cells = ["—"] * 6
         name = f"{p['model']} {p['variant']}".strip()
         works = _yn(p["works"]) if p["works"] else "нет: " + "; ".join(x.replace("failed: ", "") for x in p["fail_reasons"])
-        L.append(f"| {p['device']} | {p['env']} | {name} | " + " | ".join(cells) +
+        L.append(f"| {p['device']} | {p['env']} | {p.get('source') or 'video'} | {name} | " + " | ".join(cells) +
                  f" | {works} | {_yn(p['fast'])} | {_yn(p['accurate'])} |")
     L += ["", f"## Доля устройств, на которых модель пригодна (env={summary_env})", ""]
+    pairs = [p for p in pairs if (p.get("source") or "video") == "video"]   # доля — по основному тесту (тестовое видео)
     models = sorted({(p["model"], p["variant"]) for p in pairs if p["env"] == summary_env})
     if not models:
         L.append(f"TODO: нужны данные (нет прогонов с env={summary_env}).")

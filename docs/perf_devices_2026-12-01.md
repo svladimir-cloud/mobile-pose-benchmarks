@@ -30,6 +30,19 @@
 | POCO X8 PRO | phone | video | rtmpose-t t | webgpu | 4.2 | 4.2 | 280.3 | — | 4.8 | да | нет | н/д |
 | POCO X8 PRO | phone | video | yolo11n-pose 11n | webgpu | 4.1 | 4.1 | 233.6 | — | 3.9 | да | нет | н/д |
 | POCO X8 PRO | phone | video | yolov8n-pose v8n | webgpu | 4.0 | 4.0 | 237.3 | — | 5.2 | да | нет | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | blazepose-full full | gpu | 18.7 | 18.7 | 59.7 | — | 4.7 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | blazepose-heavy heavy | gpu | 15.8 | 15.8 | 74.1 | — | 13.9 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | blazepose-lite lite | gpu | 20.5 | 20.5 | 54.4 | — | 4.0 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | camera | movenet-lightning lightning | webgl | 30.1 | 30.1 | 29.6 | — | 4.6 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | movenet-lightning lightning | webgl | 30.0 | 30.0 | 26.7 | — | 5.7 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | camera | movenet-thunder thunder | webgl | 30.0 | 30.0 | 28.8 | — | 3.8 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | movenet-thunder thunder | webgl | 29.7 | 29.7 | 27.2 | — | 7.4 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | rtmo-s s | wasm | 1.9 | 1.9 | 608.6 | — | 16.4 | да | нет | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | rtmpose-s s | wasm | 23.1 | 23.1 | 70.4 | — | 10.1 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | camera | rtmpose-t t | wasm | 9.5 | 9.5 | 219.4 | — | 7.5 | да | нет | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | rtmpose-t t | wasm | 28.4 | 28.4 | 57.1 | — | 7.8 | да | да | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | yolo11n-pose 11n | wasm | 5.3 | 5.3 | 200.6 | — | 11.1 | да | нет | н/д |
+| Samsung S24 FE SM-S721B/DS | phone | video | yolov8n-pose v8n | wasm | 4.6 | 4.6 | 228.3 | — | 3.4 | да | нет | н/д |
 | cloud-headless | desktop-headless | video | blazepose-full full | cpu | 10.3 | 10.3 | 102.8 | — | 0.9 | да | да | н/д |
 | cloud-headless | desktop-headless | video | blazepose-heavy heavy | cpu | 4.4 | 4.4 | 260.1 | — | 1.5 | да | нет | н/д |
 | cloud-headless | desktop-headless | video | blazepose-lite lite | cpu | 13.6 | 13.6 | 76.7 | — | 0.6 | да | да | н/д |
@@ -94,15 +107,15 @@ as ORT format: TypeError: null is not an object (evaluating 'o.irVersion'); та
 
 | Модель | Устройств | Работает | Достаточно быстро | Точность известна / достаточна | Пригодна (работает + быстро, точность не хуже порога) | Доля |
 |---|---|---|---|---|---|---|
-| blazepose-full full | 4 | 3 | 3 | 0 / 0 | 3 | 75% |
-| blazepose-heavy heavy | 4 | 4 | 4 | 0 / 0 | 4 | 100% |
-| blazepose-lite lite | 4 | 4 | 4 | 0 / 0 | 4 | 100% |
-| movenet-lightning lightning | 4 | 4 | 4 | 0 / 0 | 4 | 100% |
-| movenet-thunder thunder | 4 | 4 | 3 | 0 / 0 | 3 | 75% |
-| rtmo-s s | 4 | 3 | 0 | 0 / 0 | 0 | 0% |
-| rtmpose-s s | 4 | 4 | 1 | 0 / 0 | 1 | 25% |
-| rtmpose-t t | 4 | 4 | 2 | 0 / 0 | 2 | 50% |
-| yolo11n-pose 11n | 4 | 4 | 0 | 0 / 0 | 0 | 0% |
-| yolov8n-pose v8n | 4 | 3 | 0 | 0 / 0 | 0 | 0% |
+| blazepose-full full | 5 | 4 | 4 | 0 / 0 | 4 | 80% |
+| blazepose-heavy heavy | 5 | 5 | 5 | 0 / 0 | 5 | 100% |
+| blazepose-lite lite | 5 | 5 | 5 | 0 / 0 | 5 | 100% |
+| movenet-lightning lightning | 5 | 5 | 5 | 0 / 0 | 5 | 100% |
+| movenet-thunder thunder | 5 | 5 | 4 | 0 / 0 | 4 | 80% |
+| rtmo-s s | 5 | 4 | 0 | 0 / 0 | 0 | 0% |
+| rtmpose-s s | 5 | 5 | 2 | 0 / 0 | 2 | 40% |
+| rtmpose-t t | 5 | 5 | 3 | 0 / 0 | 3 | 60% |
+| yolo11n-pose 11n | 5 | 5 | 0 | 0 / 0 | 0 | 0% |
+| yolov8n-pose v8n | 5 | 4 | 0 | 0 / 0 | 0 | 0% |
 
 Малая выборка устройств: доли описательные, без доверительных интервалов.

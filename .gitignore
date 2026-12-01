@@ -16,3 +16,4 @@ datasets/media/*
 *.pt
 .pytest_cache/
 _site/
+results/participants.local.csv

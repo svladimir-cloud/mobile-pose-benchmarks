@@ -107,4 +107,4 @@ rsync -av user@server:/opt/mpb/results/raw/ results/raw/
 
 Старая страница стенда v1 остаётся по прежнему адресу: `…/mobile-pose-benchmarks/bench/phone/dist/phone.html` (сборка копирует её; service worker её не трогает).
 
-Ссылка с автозапуском для участников: `https://svladimir-cloud.github.io/mobile-pose-benchmarks/?auto=1&mode=quick&source=video:media/squat01.mp4`.
+Ссылка для участников: `https://svladimir-cloud.github.io/mobile-pose-benchmarks/` (основной тест — на ролике `bench/media/exercise-mix.mp4`; `?auto=1` — запуск сразу; режим исследователя — `?expert=1`).

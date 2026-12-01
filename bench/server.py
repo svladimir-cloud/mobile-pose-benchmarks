@@ -261,8 +261,27 @@ def slug(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9.-]+", "-", s or "unknown").strip("-")[:40] or "unknown"
 
 
+PARTICIPANTS = ROOT / "results" / "participants.local.csv"   # имена участников — только локально (в .gitignore)
+
+
+def strip_personal(doc: dict) -> dict:
+    """Имя участника не попадает в results/raw (публичный репозиторий): уходит в локальный CSV."""
+    dev = doc.get("device") or {}
+    name = dev.pop("participant_name", None)
+    if name:
+        new = not PARTICIPANTS.exists()
+        with _log_lock, PARTICIPANTS.open("a", encoding="utf-8") as f:
+            if new:
+                f.write("batch_id,run_id,device,name\n")
+            safe = str(name).replace(",", " ").replace("\n", " ")[:80]
+            f.write(f"{doc.get('batch_id', '')},{doc.get('run_id', '')},{slug(dev.get('user_label', ''))},{safe}\n")
+        dev["participant_named"] = True
+    return doc
+
+
 def save_result(doc: dict) -> str:
     RAW.mkdir(parents=True, exist_ok=True)
+    doc = strip_personal(doc)
     dev = doc.get("device", {})
     device = dev.get("user_label") or dev.get("ua_model") or dev.get("platform") or "device"
     model = doc.get("model", {})

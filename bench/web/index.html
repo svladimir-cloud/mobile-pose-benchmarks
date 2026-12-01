@@ -3,128 +3,152 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замер моделей позы</title>
+<title>Тест скорости телефона</title>
 <script src="coi-sw-register.js"></script>
 <style>
-  :root { --bg:#f7f7f5; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e3e3df; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --acc:#2563eb; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#ededea; --muted:#a3a39e; --card:#1f1f1e; --line:#33332f; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --acc:#60a5fa; } }
+  :root { --bg:#f6f6f3; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e3e3df; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --acc:#2563eb; --acc2:#dbeafe; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ededea; --muted:#a3a39e; --card:#1f1f1e; --line:#33332f; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --acc:#60a5fa; --acc2:#1e3a5f; } }
   * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
-  main { max-width: 900px; margin: 0 auto; padding: 12px 16px 48px; }
-  h1 { font-size: 20px; margin: 4px 0 8px; }
-  h2 { font-size: 16px; margin: 0 0 8px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
-  .muted { color: var(--muted); font-size: 13px; }
-  label { display:block; margin: 6px 0 2px; font-size: 13px; color: var(--muted); }
-  input, select { width:100%; padding:9px 10px; font-size:15px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 560px; margin: 0 auto; padding: 14px 16px 40px; }
+  h1 { font-size: 21px; margin: 4px 0 12px; display:flex; align-items:center; gap:8px; }
+  h2 { font-size: 16px; margin: 0 0 8px; display:flex; align-items:center; gap:8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+  .num { display:inline-flex; width:24px; height:24px; border-radius:50%; background:var(--acc2); color:var(--acc); font-size:13px; font-weight:700; align-items:center; justify-content:center; flex:none; }
+  .i { width:22px; height:22px; border-radius:50%; border:1.5px solid var(--muted); background:transparent; color:var(--muted); font:italic 700 13px/1 Georgia, serif; padding:0; cursor:pointer; flex:none; }
+  label { display:block; margin: 8px 0 3px; font-size: 13px; color: var(--muted); }
+  input, select { width:100%; padding:10px 11px; font-size:16px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
   .row { display:grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
-  button { padding: 11px 14px; font-size: 15px; border-radius: 10px; border: 0; background: var(--acc); color: #fff; font-weight: 600; cursor: pointer; }
-  button.secondary { background: transparent; color: var(--acc); border: 1px solid var(--acc); }
-  button:disabled { opacity: .5; }
-  .btns { display:flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  .stage { position: relative; background:#000; border-radius: 10px; overflow:hidden; max-height: 48vh; display:flex; justify-content:center; }
-  .stage video, .stage canvas.src { max-width:100%; max-height:48vh; display:block; }
-  .stage canvas.ov { position:absolute; inset:0; margin:auto; max-width:100%; max-height:48vh; pointer-events:none; }
-  .status { font-variant-numeric: tabular-nums; margin-top: 8px; }
-  table { width:100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  td.num { text-align: right; }
-  .tag { display:inline-block; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 600; }
-  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .caps span { display:inline-block; margin: 2px 8px 2px 0; }
-  details summary { cursor: pointer; color: var(--acc); }
-  .scroll { overflow-x: auto; }
-  .models { display:grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 12px; }
-  .models label { display:flex; gap:6px; align-items:center; color: var(--fg); font-size:14px; margin: 2px 0; }
-  .models input { width:auto; }
+  button.big { width:100%; padding:16px; font-size:18px; font-weight:700; border-radius:14px; border:0; background:var(--acc); color:#fff; cursor:pointer; }
+  button.big.alt { background:transparent; color:var(--acc); border:2px solid var(--acc); font-size:16px; padding:13px; }
+  button:disabled { opacity:.45; }
+  .btnrow { display:flex; gap:8px; align-items:center; }
+  .btnrow > button.big { flex:1; }
+  .seg { display:flex; gap:6px; margin-top:8px; }
+  .seg button { flex:1; padding:8px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font-size:14px; }
+  .seg button.on { border-color:var(--acc); color:var(--acc); font-weight:600; }
+  .muted { color: var(--muted); font-size: 13px; }
+  details summary { cursor:pointer; color:var(--acc); font-size:14px; margin-top:8px; }
+  /* прогон */
+  #run[hidden] { display:none; }
+  .stage { position:relative; background:#000; border-radius:12px; overflow:hidden; display:flex; justify-content:center; min-height:120px; }
+  .stage video { max-width:100%; max-height:46vh; display:block; }
+  .stage canvas { position:absolute; inset:0; margin:auto; max-width:100%; max-height:46vh; pointer-events:none; }
+  .cover { position:absolute; inset:0; background:var(--card); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; text-align:center; padding:12px; }
+  .cover[hidden] { display:none; }
+  .stage.covered { max-height:150px; }   /* видео под заставкой: занимает меньше места, но продолжает проигрываться */
+  .countdown { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#fff; background:rgba(0,0,0,.45); font-size:15px; text-align:center; padding:12px; }
+  .countdown b { font-size:72px; line-height:1; }
+  .countdown[hidden] { display:none; }
+  .bar { height:10px; background:var(--line); border-radius:6px; overflow:hidden; margin:12px 0 6px; }
+  .bar > div { height:100%; width:0; background:var(--acc); transition: width .4s; }
+  .runline { display:flex; justify-content:space-between; font-size:14px; font-variant-numeric: tabular-nums; }
+  .stop { margin-top:8px; background:transparent; border:0; color:var(--bad); font-size:14px; cursor:pointer; padding:4px 0; }
+  .done { color:var(--ok); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; margin-top:8px; }
+  th, td { padding:5px 3px; border-bottom:1px solid var(--line); text-align:left; }
+  td.n { text-align:right; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  dialog { border:0; border-radius:14px; padding:18px; max-width:min(92vw, 480px); background:var(--card); color:var(--fg); box-shadow:0 10px 40px rgba(0,0,0,.3); }
+  dialog::backdrop { background:rgba(0,0,0,.4); }
+  dialog p { margin:0 0 10px; }
+  dialog button { padding:10px 18px; border-radius:10px; border:0; background:var(--acc); color:#fff; font-size:15px; }
+  #expert { display:none; }
+  #expert.on { display:block; }
+  #expert .models { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 10px; }
+  #expert .models label { display:flex; gap:6px; align-items:center; color:var(--fg); }
+  #expert .models input { width:auto; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Замер моделей оценки позы в браузере</h1>
-  <p class="muted">Страница по очереди запускает модели извлечения ключевых точек и измеряет скорость на этом устройстве. Видео и кадры с вашей камеры на сервер не отправляются — только числа и (в режиме видео) координаты точек тестового ролика.</p>
+  <h1>Тест скорости телефона <button class="i" data-info="about" aria-label="Подробнее">i</button></h1>
 
-  <section class="card" id="pagesNote" hidden>
-    <b>Как отправить результаты.</b> Эта страница работает без сервера: результаты сохраняются на телефоне. После замеров нажмите «Поделиться» (или «Скачать») и отправьте файл исследователю — в мессенджере или по почте.
+  <section class="card">
+    <h2><span class="num">1</span> Устройство <button class="i" data-info="device" aria-label="Подробнее">i</button></h2>
+    <label for="devName">Имя (необязательно)</label><input id="devName" autocomplete="name">
+    <label for="devLabel">Модель телефона</label><input id="devLabel" placeholder="например, Samsung Galaxy A54">
+    <div class="row">
+      <div><label for="devYear">Год выпуска</label><input id="devYear" inputmode="numeric" placeholder="2023"></div>
+      <div><label for="devTemp">Температура, °C</label><input id="devTemp" inputmode="decimal" placeholder="если знаете"></div>
+    </div>
+    <details><summary>Возможности браузера</summary><div class="muted" id="caps">…</div></details>
   </section>
 
   <section class="card">
-    <h2>1. Устройство</h2>
-    <div class="row">
-      <div><label for="devLabel">Модель телефона</label><input id="devLabel" placeholder="например, Samsung Galaxy A54"></div>
-      <div><label for="devYear">Год выпуска (если знаете)</label><input id="devYear" inputmode="numeric" placeholder="2023"></div>
+    <h2><span class="num">2</span> Основной тест <button class="i" data-info="main" aria-label="Подробнее">i</button></h2>
+    <button class="big" id="btnMain">Запустить тест</button>
+  </section>
+
+  <section class="card" id="run" hidden>
+    <div class="stage" id="stage">
+      <video id="video" muted playsinline></video>
+      <canvas id="overlay"></canvas>
+      <div class="cover" id="cover"><div style="font-size:34px">⏳</div><div id="coverText">Идёт тест</div><div class="muted">Не блокируйте экран и не сворачивайте вкладку</div></div>
+      <div class="countdown" id="countdown" hidden><div id="cdText">Отойдите, чтобы было видно всё тело</div><b id="cdNum">10</b></div>
     </div>
-    <div class="row">
-      <div><label for="devTemp">Температура корпуса/батареи, °C (если знаете)</label><input id="devTemp" inputmode="decimal" placeholder=""></div>
-      <div><label for="devNote">Примечание</label><input id="devNote" placeholder="чехол, режим энергосбережения выкл. и т. п."></div>
-    </div>
-    <div class="caps muted" id="caps">Определяю возможности браузера…</div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="runline"><span id="runModel">—</span><span id="runPct">0 %</span></div>
+    <div class="muted" id="runSub"></div>
+    <button class="stop" id="stop">Остановить</button>
   </section>
 
   <section class="card">
-    <h2>2. Что запустить</h2>
+    <h2><span class="num">3</span> Тест с камерой <span class="muted">— необязательно</span> <button class="i" data-info="camera" aria-label="Подробнее">i</button></h2>
+    <div class="seg" id="facing"><button data-v="user" class="on">Фронтальная</button><button data-v="environment">Основная</button></div>
+    <div style="margin-top:10px"><button class="big alt" id="btnCam">Запустить тест с камерой</button></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">4</span> Результаты <button class="i" data-info="results" aria-label="Подробнее">i</button></h2>
+    <div class="btnrow"><button class="big" id="btnShare">Отправить результаты</button></div>
+    <div class="btnrow" style="margin-top:8px"><button class="big alt" id="btnDownload">Скачать файл</button></div>
+    <p class="muted" id="sendState"></p>
+    <details><summary>Подробные результаты</summary>
+      <table id="results"><thead><tr><th>Модель</th><th>Бэкенд</th><th class="n">кадр/с</th><th class="n">мс</th><th class="n">старт, с</th><th></th></tr></thead><tbody></tbody></table>
+      <button class="stop" id="clear">Очистить сохранённые результаты</button>
+    </details>
+  </section>
+
+  <!-- режим исследователя: ?expert=1 -->
+  <section class="card" id="expert">
+    <h2>Режим исследователя</h2>
     <label for="mode">Режим</label>
     <select id="mode">
-      <option value="quick">Быстрый тест: все модели на лучшем бэкенде (~10 мин)</option>
-      <option value="full">Полная матрица: все модели × все бэкенды (~25 мин)</option>
-      <option value="long">Длительный прогон 10 мин: одна модель</option>
-      <option value="frames">Точность на кадрах ролика (все кадры подряд)</option>
-      <option value="images">COCO: изображения (для ПК)</option>
-      <option value="custom">Выбрать вручную</option>
+      <option value="quick">Все модели на лучшем бэкенде</option>
+      <option value="full">Все модели × все бэкенды</option>
+      <option value="long">Длительный прогон (одна модель)</option>
+      <option value="frames">Кадры ролика по порядку (точность)</option>
+      <option value="images">COCO (на ПК)</option>
+      <option value="custom">Вручную</option>
     </select>
     <div class="row">
-      <div><label for="source">Источник кадров</label><select id="source"></select>
-        <input type="file" id="localFile" accept="video/*" hidden></div>
-      <div id="backendBox"><label for="backend">Бэкенд (для «вручную» и «длительного»)</label><select id="backend"><option value="auto">лучший доступный</option></select></div>
+      <div><label for="source">Источник</label><select id="source"></select><input type="file" id="localFile" accept="video/*" hidden></div>
+      <div><label for="backend">Бэкенд</label><select id="backend"></select></div>
     </div>
-    <div id="modelsBox"><label>Модели</label><div class="models" id="models"></div></div>
-    <details><summary>Параметры замера</summary>
-      <div class="row">
-        <div><label>Прогрев: кадров / максимум, с</label><input id="pWarm" value="50 / 15"></div>
-        <div><label>Замер: кадров / максимум, с</label><input id="pMeas" value="200 / 40"></div>
-      </div>
-      <div class="row">
-        <div><label>Детектор у двухэтапных моделей — раз в N кадров</label><input id="pDet" value="10" inputmode="numeric"></div>
-        <div><label>Повторов матрицы</label><input id="pRep" value="1" inputmode="numeric"></div>
-      </div>
-      <div class="row">
-        <div><label>Длительный прогон, мин</label><input id="pLong" value="10" inputmode="numeric"></div>
-        <div><label>COCO: число изображений (0 — все)</label><input id="pCoco" value="0" inputmode="numeric"></div>
-      </div>
-      <div class="row">
-        <div><label>Порядок моделей: seed</label><input id="pSeed" inputmode="numeric"></div>
-        <div><label>Пауза между моделями, с</label><input id="pPause" value="3" inputmode="numeric"></div>
-      </div>
-    </details>
-    <p class="muted">Источник: <b>видео</b> — одинаковые кадры для всех моделей (рекомендуется для сравнения); <b>видео из галереи</b> — ваша запись, файл никуда не отправляется; <b>камера</b> — живой поток, в кадре должен быть человек в полный рост.</p>
-    <p class="muted" id="hint"></p>
-    <div class="btns">
-      <button id="start">Старт</button>
-      <button id="stop" class="secondary" disabled>Остановить</button>
+    <label>Модели</label><div class="models" id="models"></div>
+    <div class="row">
+      <div><label>Прогрев: кадров / с</label><input id="pWarm" value="50 / 15"></div>
+      <div><label>Замер: кадров / с</label><input id="pMeas" value="200 / 40"></div>
     </div>
-  </section>
-
-  <section class="card">
-    <div class="stage"><video id="video" muted playsinline></video><canvas class="ov" id="overlay"></canvas></div>
-    <div class="status" id="status">—</div>
-    <div class="muted" id="phase"></div>
-  </section>
-
-  <section class="card">
-    <h2>3. Результаты</h2>
-    <p class="muted">Каждый результат сразу отправляется на сервер стенда. Если отправка не удалась, нажмите «Скачать» и перешлите файл.</p>
-    <div class="scroll"><table id="results"><thead><tr>
-      <th>Модель</th><th>Бэкенд</th><th class="num">кадр/с</th><th class="num">p50, мс</th><th class="num">p95, мс</th><th class="num">пропуск, %</th><th class="num">старт, с</th><th>Итог</th>
-    </tr></thead><tbody></tbody></table></div>
-    <div class="btns">
-      <button id="download" class="secondary">Скачать все (JSON)</button>
-      <button id="share" class="secondary">Поделиться</button>
-      <button id="clear" class="secondary">Очистить</button>
+    <div class="row">
+      <div><label>Детектор раз в N кадров</label><input id="pDet" value="10" inputmode="numeric"></div>
+      <div><label>Повторов</label><input id="pRep" value="1" inputmode="numeric"></div>
     </div>
-    <p class="muted" id="sendState"></p>
+    <div class="row">
+      <div><label>Длительный прогон, мин</label><input id="pLong" value="10" inputmode="numeric"></div>
+      <div><label>COCO: изображений (0 — все)</label><input id="pCoco" value="0" inputmode="numeric"></div>
+    </div>
+    <div class="row">
+      <div><label>Seed порядка</label><input id="pSeed" inputmode="numeric"></div>
+      <div><label>Пауза между моделями, с</label><input id="pPause" value="2" inputmode="numeric"></div>
+    </div>
+    <label for="devNote">Примечание</label><input id="devNote">
+    <div style="margin-top:10px"><button class="big alt" id="btnExpert">Запустить</button></div>
   </section>
 </main>
+
+<dialog id="info"><div id="infoText"></div><form method="dialog" style="text-align:right"><button>Понятно</button></form></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

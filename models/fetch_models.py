@@ -130,7 +130,12 @@ def main() -> None:
         print(f"· {m['id']} ...", flush=True)
         try:
             tools = {}
-            if "export" in m:
+            if "derive" in m:   # производная модель (например, RTMO-s под вход 320)
+                import subprocess  # noqa: PLC0415
+                dv = m["derive"]
+                subprocess.run([sys.executable, str(ROOT.parent / dv["script"]), *dv["args"]], check=True)
+                files = [out_dir / dv["out"]]
+            elif "export" in m:
                 files, tools = export_yolo(m, out_dir)
             elif "tfjs_graph" in m:
                 files = fetch_tfjs(m, out_dir)

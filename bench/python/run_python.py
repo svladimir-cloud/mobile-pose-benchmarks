@@ -141,12 +141,13 @@ class RtmPose:
 class Rtmo:
     def __init__(self, mid: str, **_):
         self.sess = ort_session(onnx_file(mid))
+        self.size = self.sess.get_inputs()[0].shape[2]
 
     def reset(self):
         pass
 
     def __call__(self, bgr, image_mode=False):
-        x, ratio = letterbox_tl(bgr, 640)
+        x, ratio = letterbox_tl(bgr, self.size)
         dets, kp = self.sess.run(None, {self.sess.get_inputs()[0].name: x.astype(np.float32).transpose(2, 0, 1)[None]})
         b = best_det(dets, ratio)
         if b is None:
@@ -160,12 +161,13 @@ class Yolo:
     def __init__(self, mid: str, **_):
         from ultralytics import YOLO
         self.model = YOLO(str(next((CACHE / mid).glob("*.pt"))))
+        self.imgsz = int(MODELS[mid]["input_size"].split("x")[0])
 
     def reset(self):
         pass
 
     def __call__(self, bgr, image_mode=False):
-        r = self.model.predict(bgr, imgsz=640, conf=0.25, device="cpu", verbose=False)[0]
+        r = self.model.predict(bgr, imgsz=self.imgsz, conf=0.25, device="cpu", verbose=False)[0]
         if r.keypoints is None or len(r.boxes) == 0:
             return None, None
         i = int(r.boxes.conf.argmax())

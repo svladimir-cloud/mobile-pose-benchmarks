@@ -313,7 +313,7 @@ async function createRtmo(model, backend, opts, loader) {
   const t0 = now();
   const sess = await ortSession(buf, backend);
   const initMs = now() - t0;
-  const size = 640;
+  const size = parseInt(String(model.input_size || "640"), 10) || 640;   // 640 или 320
   return {
     initMs,
     meta: ortMeta(backend),
@@ -344,7 +344,7 @@ async function createYolo(model, backend, opts, loader) {
   const t0 = now();
   const sess = await ortSession(buf, backend);
   const initMs = now() - t0;
-  const size = 640;
+  const size = parseInt(String(model.input_size || "640"), 10) || 640;   // 640 или 320
   return {
     initMs,
     meta: ortMeta(backend),

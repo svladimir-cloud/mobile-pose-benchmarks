@@ -118,7 +118,8 @@ def available_models() -> list[dict]:
         d = MODELS / m["id"]
         files = sorted(f.name for f in d.iterdir()) if d.exists() else []
         files = [f for f in files if not f.endswith(".pt")]
-        ready = bool(files) and (("export" not in m) or m["export"]["out"] in files)
+        ready = bool(files) and (("export" not in m) or m["export"]["out"] in files) and \
+            (("derive" not in m) or m["derive"]["out"] in files)
         out.append({k: m.get(k) for k in ("id", "family", "variant", "role", "runtime", "input_size",
                                            "keypoints", "detector", "license", "weights_note")}
                    | {"ready": ready, "files": files,

@@ -207,6 +207,99 @@
         }
       ],
       "serve_bytes": 11853516
+    },
+    "yolov8n-pose-320": {
+      "fetched_at": "2026-12-01T13:33:56+00:00",
+      "license": "AGPL-3.0",
+      "tools": {
+        "ultralytics": "8.4.220"
+      },
+      "files": [
+        {
+          "path": "models/cache/yolov8n-pose-320/yolov8n-pose.pt",
+          "bytes": 6832633,
+          "sha256": "c6fa93dd1ee4a2c18c900a45c1d864a1c6f7aba75d84f91648a30b7fb641d212"
+        },
+        {
+          "path": "models/cache/yolov8n-pose-320/yolov8n-pose-320.onnx",
+          "bytes": 13312940,
+          "sha256": "0fbbd0501b3f5cb3a3ad619db677fd4dc8b450f236888070fa37894c32239d21"
+        }
+      ],
+      "serve_bytes": 13312940
+    },
+    "yolo11n-pose-320": {
+      "fetched_at": "2026-12-01T13:33:57+00:00",
+      "license": "AGPL-3.0",
+      "tools": {
+        "ultralytics": "8.4.220"
+      },
+      "files": [
+        {
+          "path": "models/cache/yolo11n-pose-320/yolo11n-pose.pt",
+          "bytes": 6255593,
+          "sha256": "869e83fcdffdc7371fa4e34cd8e51c838cc729571d1635e5141e3075e9319dc0"
+        },
+        {
+          "path": "models/cache/yolo11n-pose-320/yolo11n-pose-320.onnx",
+          "bytes": 11651804,
+          "sha256": "e9280eb765f19d55a51e23e50b41a825039b249c206846d6979520922f2c6716"
+        }
+      ],
+      "serve_bytes": 11651804
+    },
+    "yolo26n-pose": {
+      "fetched_at": "2026-12-01T13:33:57+00:00",
+      "license": "AGPL-3.0",
+      "tools": {
+        "ultralytics": "8.4.220"
+      },
+      "files": [
+        {
+          "path": "models/cache/yolo26n-pose/yolo26n-pose.pt",
+          "bytes": 7878574,
+          "sha256": "eb3bb8268828aeaf515cec23a4bfafd793944a86fe9af94ba7823609c14522a9"
+        },
+        {
+          "path": "models/cache/yolo26n-pose/yolo26n-pose.onnx",
+          "bytes": 12111781,
+          "sha256": "822d98da502299ccdd307483d4950d62343990f5da56a352346e29578878584e"
+        }
+      ],
+      "serve_bytes": 12111781
+    },
+    "yolo26n-pose-320": {
+      "fetched_at": "2026-12-01T13:34:00+00:00",
+      "license": "AGPL-3.0",
+      "tools": {
+        "ultralytics": "8.4.220"
+      },
+      "files": [
+        {
+          "path": "models/cache/yolo26n-pose-320/yolo26n-pose.pt",
+          "bytes": 7878574,
+          "sha256": "eb3bb8268828aeaf515cec23a4bfafd793944a86fe9af94ba7823609c14522a9"
+        },
+        {
+          "path": "models/cache/yolo26n-pose-320/yolo26n-pose-320.onnx",
+          "bytes": 11924438,
+          "sha256": "98c1ccd67fbf98e8781e858dd9b8a7d8121db56a390b99558a327446caef472c"
+        }
+      ],
+      "serve_bytes": 11924438
+    },
+    "rtmo-s-320": {
+      "fetched_at": "2026-12-01T13:34:00+00:00",
+      "license": "Apache-2.0",
+      "tools": {},
+      "files": [
+        {
+          "path": "models/cache/rtmo-s-320/rtmo-s-320.onnx",
+          "bytes": 39280484,
+          "sha256": "3015f17c8879c8e6d7eec811189a534d4ee97182524d039e3eda7f7ac7e3f0b1"
+        }
+      ],
+      "serve_bytes": 39280484
     }
   }
 }

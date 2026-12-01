@@ -20,7 +20,7 @@ const INFO = {
   main: `<p>По очереди запускаются 10 моделей на заранее записанном видео упражнений. Делать ничего не нужно — просто подождите <b>5–10 минут</b>.</p>
     <p>Не блокируйте экран, не сворачивайте браузер, не ставьте телефон на зарядку. Первый запуск дольше: скачиваются модели (≈ 170 МБ, лучше по Wi-Fi).</p>`,
   camera: `<p>Необязательная проверка на живой камере: 3 самые быстрые модели по ${CAMERA_SECONDS} секунд (≈ 1,5 минуты).</p>
-    <p>Поставьте телефон вертикально (на полку или прислоните), отойдите на 2–3 метра, чтобы в кадре было видно всё тело, и <b>всё это время делайте любое упражнение</b> — приседания, подъёмы рук. Перед началом будет отсчёт ${CAMERA_COUNTDOWN} секунд.</p>
+    <p>Поставьте телефон вертикально (на полку или прислоните), отойдите на 2–3 метра, чтобы в кадре было видно всё тело, и <b>всё это время делайте приседания в привычном темпе</b>. Перед началом будет отсчёт ${CAMERA_COUNTDOWN} секунд.</p>
     <p>Видео с камеры никуда не отправляется.</p>`,
   results: `<p>«Отправить результаты» открывает меню «Поделиться» — выберите мессенджер или почту и отправьте файл исследователю. «Скачать файл» сохраняет тот же файл на телефон.</p>
     <p>В файле только числа: скорость моделей и координаты точек на тестовом видео. Видео с камеры и фото в нём нет.</p>`,
@@ -223,7 +223,7 @@ async function startCamera() {
   const source = openSource({ kind: "camera", facing: state.facing });
   // отсчёт, пока человек отходит от телефона
   $("run").hidden = false; $("cover").hidden = true; $("stage").classList.remove("covered"); $("countdown").hidden = false;
-  $("bar").style.width = "0%"; $("runPct").textContent = "0 %"; $("runModel").textContent = "Тест с камерой"; $("runSub").textContent = "приготовьтесь…";
+  $("bar").style.width = "0%"; $("runPct").textContent = "0 %"; $("runModel").textContent = "Тест с камерой"; $("runSub").textContent = "делайте приседания в привычном темпе, пока идёт тест";
   $("run").scrollIntoView({ behavior: "smooth", block: "start" });
   try { await source.ready; } catch (e) { $("countdown").hidden = true; $("runModel").textContent = "Нет доступа к камере"; $("runSub").textContent = e.message; return; }
   for (let s = CAMERA_COUNTDOWN; s > 0; s--) { $("cdNum").textContent = s; await sleep(1000); }
@@ -288,7 +288,7 @@ async function share() {
   if (!state.results.length) { $("sendState").textContent = "Пока нечего отправлять — сначала запустите тест."; return; }
   const f = bundle();
   if (navigator.canShare && navigator.canShare({ files: [f] })) {
-    try { await navigator.share({ files: [f], title: "Результаты теста скорости" }); } catch { /* отмена */ }
+    try { await navigator.share({ files: [f], title: "Результаты теста" }); } catch { /* отмена */ }
   } else download();
 }
 

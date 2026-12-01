@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Тест скорости телефона</title>
+<title>Тест извлечения точек скелета</title>
 <script src="coi-sw-register.js"></script>
 <style>
   :root { --bg:#f6f6f3; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e3e3df; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --acc:#2563eb; --acc2:#dbeafe; }
@@ -28,6 +28,7 @@
   .seg button { flex:1; padding:8px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font-size:14px; }
   .seg button.on { border-color:var(--acc); color:var(--acc); font-weight:600; }
   .muted { color: var(--muted); font-size: 13px; }
+  .sub { color: var(--muted); font-size: 13px; margin: -4px 0 8px 32px; }
   details summary { cursor:pointer; color:var(--acc); font-size:14px; margin-top:8px; }
   /* прогон */
   #run[hidden] { display:none; }
@@ -62,10 +63,11 @@
 </head>
 <body>
 <main>
-  <h1>Тест скорости телефона <button class="i" data-info="about" aria-label="Подробнее">i</button></h1>
+  <h1>Тест инструментов извлечения точек скелета на телефонах <button class="i" data-info="about" aria-label="Подробнее">i</button></h1>
 
   <section class="card">
     <h2><span class="num">1</span> Устройство <button class="i" data-info="device" aria-label="Подробнее">i</button></h2>
+    <div class="sub">⏱ 1 мин</div>
     <label for="devName">Имя (необязательно)</label><input id="devName" autocomplete="name">
     <label for="devLabel">Модель телефона</label><input id="devLabel" placeholder="например, Samsung Galaxy A54">
     <div class="row">
@@ -77,6 +79,7 @@
 
   <section class="card">
     <h2><span class="num">2</span> Основной тест <button class="i" data-info="main" aria-label="Подробнее">i</button></h2>
+    <div class="sub">⏱ 5–10 мин · просто ждать</div>
     <button class="big" id="btnMain">Запустить тест</button>
   </section>
 
@@ -85,7 +88,7 @@
       <video id="video" muted playsinline></video>
       <canvas id="overlay"></canvas>
       <div class="cover" id="cover"><div style="font-size:34px">⏳</div><div id="coverText">Идёт тест</div><div class="muted">Не блокируйте экран и не сворачивайте вкладку</div></div>
-      <div class="countdown" id="countdown" hidden><div id="cdText">Отойдите, чтобы было видно всё тело</div><b id="cdNum">10</b></div>
+      <div class="countdown" id="countdown" hidden><div id="cdText">Отойдите, чтобы было видно всё тело.<br>После отсчёта — приседания в привычном темпе</div><b id="cdNum">10</b></div>
     </div>
     <div class="bar"><div id="bar"></div></div>
     <div class="runline"><span id="runModel">—</span><span id="runPct">0 %</span></div>
@@ -94,13 +97,15 @@
   </section>
 
   <section class="card">
-    <h2><span class="num">3</span> Тест с камерой <span class="muted">— необязательно</span> <button class="i" data-info="camera" aria-label="Подробнее">i</button></h2>
+    <h2><span class="num">3</span> Тест с камерой <button class="i" data-info="camera" aria-label="Подробнее">i</button></h2>
+    <div class="sub">⏱ 1,5 мин · приседания · необязательно</div>
     <div class="seg" id="facing"><button data-v="user" class="on">Фронтальная</button><button data-v="environment">Основная</button></div>
     <div style="margin-top:10px"><button class="big alt" id="btnCam">Запустить тест с камерой</button></div>
   </section>
 
   <section class="card">
     <h2><span class="num">4</span> Результаты <button class="i" data-info="results" aria-label="Подробнее">i</button></h2>
+    <div class="sub">⏱ 1 мин</div>
     <div class="btnrow"><button class="big" id="btnShare">Отправить результаты</button></div>
     <div class="btnrow" style="margin-top:8px"><button class="big alt" id="btnDownload">Скачать файл</button></div>
     <p class="muted" id="sendState"></p>

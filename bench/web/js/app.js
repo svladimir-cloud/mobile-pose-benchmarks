@@ -390,7 +390,8 @@ function startExpert() {
   if (kind === "local") spec = { kind: "video", url: state.localUrl, name: "local-" + state.localName };
   else if (kind === "camera") spec = { kind, facing: rest[0] };
   else spec = { kind, url: rest.join(":") };
-  return runPlan({ plan, kind: mode === "long" ? "long" : "speed", source: openSource(spec), params, cover: false });
+  // тестовый ролик и в режиме исследователя закрыт заставкой; камеру и своё видео из галереи — показываем
+  return runPlan({ plan, kind: mode === "long" ? "long" : "speed", source: openSource(spec), params, cover: kind === "video" });
 }
 
 // автозапуск: ?auto=1 — основной тест; ?auto=1&mode=…&source=…&models=…&backend=… — режим исследователя

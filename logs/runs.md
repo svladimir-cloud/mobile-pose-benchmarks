@@ -156,3 +156,6 @@
 | 2026-12-01T13:34:28 | 20261201-133428-jviz | yolo26n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-133428_cloud-headless_yolo26n-pose-320_wasm_images.json | ok |
 | 2026-12-01T13:37:14 | 20261201-133714-b39z | rtmo-s-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-133714_cloud-headless_rtmo-s-320_wasm_images.json | ok |
 | 2026-12-01T13:42:30 | 20261201-134230-bvr8 | yolov8n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-134230_cloud-headless_yolov8n-pose-320_wasm_images.json | ok |
+| 2026-12-01T13:45:09 | 20261201-134509-npcv | yolo26n-pose | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-134509_cloud-headless_yolo26n-pose_wasm_images.json | ok |
+| 2026-12-01T13:52:19 | 20261201-135219-jvft | yolo11n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-135219_cloud-headless_yolo11n-pose-320_wasm_images.json | ok |
+| 2026-12-01T13:55:46 | 20261201-135546-fkro | yolo26n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-135546_cloud-headless_yolo26n-pose-320_wasm_images.json | ok |

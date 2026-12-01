@@ -352,7 +352,19 @@ async function createYolo(model, backend, opts, loader) {
       const { ctx, r, left, top } = letterboxCenter(src, size, "yolo");
       const x = toCHW(ctx, size, size, "rgb", null, null, 1 / 255);
       const o = await sess.run({ [sess.inputNames[0]]: new ort.Tensor("float32", x, [1, 3, size, size]) });
-      const out = o[sess.outputNames[0]], d = out.data, N = out.dims[2];
+      const out = o[sess.outputNames[0]], d = out.data;
+      // YOLO26 «сквозной» экспорт без NMS: (1, K, 57) = x1,y1,x2,y2,score,cls,17*(x,y,c)
+      if (out.dims[2] === 57) {
+        const K = out.dims[1];
+        let bi = -1, bsc = -Infinity;
+        for (let i = 0; i < K; i++) { const sc = d[i * 57 + 4]; if (sc > bsc) { bsc = sc; bi = i; } }
+        if (bi < 0 || bsc < YOLO_THR) return { kps: null, box: null, score: 0 };
+        const o0 = bi * 57, kps = [];
+        for (let k = 0; k < 17; k++) kps.push([(d[o0 + 6 + 3 * k] - left) / r, (d[o0 + 7 + 3 * k] - top) / r, d[o0 + 8 + 3 * k]]);
+        const box = [(d[o0] - left) / r, (d[o0 + 1] - top) / r, (d[o0 + 2] - left) / r, (d[o0 + 3] - top) / r];
+        return { kps, box, score: meanScore(kps), det_score: bsc };
+      }
+      const N = out.dims[2];
       // один человек: лучший по conf кандидат (после NMS он же остаётся первым)
       let best = -1, bs = -Infinity;
       for (let i = 0; i < N; i++) { const s = d[4 * N + i]; if (s > bs) { bs = s; best = i; } }

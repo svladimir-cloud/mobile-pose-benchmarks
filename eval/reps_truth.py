@@ -53,10 +53,13 @@ SUM_COLS = ["model", "segment", "exercise", "tempo", "view", "side", "smooth", "
 
 # ---------------------------------------------------------------- чистые функции
 def parse_smooth(spec):
-    """'none' | '0.15s' | '3f' -> (kind, value)."""
+    """'none' | '0.15s' | '3f' | 'p5' -> (kind, value). p<N> — окно = период повторения / N,
+    период оценивается по самому сигналу (основная частота спектра), как могла бы делать система на лету."""
     spec = str(spec).strip().lower()
     if spec in ("none", "0", "0s", "0f", "1f"):
         return ("none", 0.0)
+    if spec.startswith("p"):
+        return ("p", float(spec[1:]))
     if spec.endswith("s"):
         return ("s", float(spec[:-1]))
     if spec.endswith("f"):
@@ -68,10 +71,33 @@ def series_fps(t):
     return (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 1.0
 
 
+def dominant_period(ang, t, min_s=0.6, max_s=10.0):
+    """Период повторения, с: основная частота спектра угла (пропуски — линейная интерполяция)."""
+    a = np.asarray(ang, float)
+    m = np.isfinite(a)
+    if m.sum() < 8:
+        return float("nan")
+    fps = series_fps(t)
+    tt = np.arange(t[0], t[-1], 1.0 / fps)
+    x = np.interp(tt, t[m], a[m])
+    x = x - x.mean()
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    fr = np.fft.rfftfreq(len(x), 1.0 / fps)
+    band = (fr >= 1.0 / max_s) & (fr <= 1.0 / min_s)
+    if not band.any():
+        return float("nan")
+    return float(1.0 / fr[band][np.argmax(spec[band])])
+
+
 def smooth_series(ang, t, spec):
     kind, v = parse_smooth(spec)
     if kind == "none":
         return np.asarray(ang, float).copy()
+    if kind == "p":
+        per = dominant_period(ang, t)
+        if not np.isfinite(per):
+            return np.asarray(ang, float).copy()
+        return X.smooth(ang, per / v * series_fps(t))
     w = v * series_fps(t) if kind == "s" else v
     return X.smooth(ang, w)
 

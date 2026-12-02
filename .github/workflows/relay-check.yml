@@ -12,9 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Запросы к приёмнику
         env:
-          URL: ${{ vars.RESULTS_ENDPOINT || 'https://mpb-relay.svladimir4102.workers.dev/' }}
+          URL: ${{ vars.RESULTS_ENDPOINT || 'https://mpb-reay.svladimir4102.workers.dev/' }}
         run: |
-          for u in https://mpb-reay.svladimir4102.workers.dev/ https://mpb-realy.svladimir4102.workers.dev/ https://relay.svladimir4102.workers.dev/ https://reay.svladimir4102.workers.dev/; do echo "== candidate $u"; curl -sS -m 20 "$u" | head -c 200; echo; done
           echo "== GET"; curl -sS -m 30 -i "$URL" | head -20 || true
           echo; echo "== OPTIONS"; curl -sS -m 30 -i -X OPTIONS -H "Origin: https://svladimir-cloud.github.io" "$URL" | head -20 || true
           echo; echo "== POST"; curl -sS -m 60 -i -X POST -H "Origin: https://svladimir-cloud.github.io" -H "Content-Type: text/plain" --data-binary @relay/check/doc.json "$URL" || true

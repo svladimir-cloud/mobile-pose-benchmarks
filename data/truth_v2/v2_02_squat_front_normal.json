@@ -1,0 +1,12 @@
+{
+ "video": "v2_02_squat_front_normal.mp4",
+ "source": "со слов автора, 02.12.2026",
+ "segments": [
+  {
+   "exercise": "squat",
+   "reps": 15,
+   "tempo": "normal",
+   "view": "front"
+  }
+ ]
+}

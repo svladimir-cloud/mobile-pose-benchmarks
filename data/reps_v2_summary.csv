@@ -1,16 +1,16 @@
 clip,model,segment,exercise,tempo,view,side,smooth,thr,reps_true,period_s,f_ok,frames_per_rep_at_f_ok,full_rate_correct,freqs_with_errors
-v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,none,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,0.15s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,0.5s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,none,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,0.15s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,0.5s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,none,own,10,5.138,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,0.15s,own,10,5.138,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,0.5s,own,10,5.138,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,none,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,0.15s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
-v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,0.5s,own,10,5.131,,,False,3 4 5 6 8 10 12 15 20 30
+v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,none,own,9,4.915,3.0,14.75,True,
+v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,0.15s,own,9,4.915,3.0,14.75,True,
+v2_01_squat_front_slow,blazepose-full,0,squat,slow,front,both,0.5s,own,9,4.965,3.0,14.89,True,
+v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,none,own,9,4.915,3.0,14.75,True,
+v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,0.15s,own,9,4.915,3.0,14.75,True,
+v2_01_squat_front_slow,blazepose-lite,0,squat,slow,front,both,0.5s,own,9,4.915,3.0,14.75,True,
+v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,none,own,9,4.848,3.0,14.54,True,
+v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,0.15s,own,9,4.931,3.0,14.79,True,
+v2_01_squat_front_slow,ref-rtmpose-x,0,squat,slow,front,both,0.5s,own,9,4.931,3.0,14.79,True,
+v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,none,own,9,4.965,3.0,14.89,True,
+v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,0.15s,own,9,4.965,3.0,14.89,True,
+v2_01_squat_front_slow,rtmpose-t,0,squat,slow,front,both,0.5s,own,9,4.965,3.0,14.89,True,
 v2_02_squat_front_normal,blazepose-full,0,squat,normal,front,both,none,own,15,3.099,3.0,9.3,True,
 v2_02_squat_front_normal,blazepose-full,0,squat,normal,front,both,0.15s,own,15,3.099,3.0,9.3,True,
 v2_02_squat_front_normal,blazepose-full,0,squat,normal,front,both,0.5s,own,15,3.099,3.0,9.3,True,

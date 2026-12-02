@@ -1,0 +1,14 @@
+{
+ "video": "v2_05_arms_front_normal.mp4",
+ "source": "со слов автора, 02.12.2026",
+ "segments": [
+  {
+   "exercise": "arm_raise",
+   "reps": 15,
+   "tempo": "normal",
+   "view": "front",
+   "side": "max",
+   "note": "попеременно, одно повторение — подъём одной руки"
+  }
+ ]
+}

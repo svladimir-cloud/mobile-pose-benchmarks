@@ -17,3 +17,4 @@ datasets/media/*
 .pytest_cache/
 _site/
 results/participants.local.csv
+mpb-relay.zip

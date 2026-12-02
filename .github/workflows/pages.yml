@@ -42,7 +42,7 @@ jobs:
       - name: Веса моделей
         run: python models/fetch_models.py --skip-reference
       - name: Сборка сайта
-        run: python tools/build_site.py --out _site --media bench/media --results-endpoint "${{ vars.RESULTS_ENDPOINT }}"
+        run: python tools/build_site.py --out _site --media bench/media --results-endpoint "${{ vars.RESULTS_ENDPOINT || 'https://mpb-relay.svladimir4102.workers.dev/' }}"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

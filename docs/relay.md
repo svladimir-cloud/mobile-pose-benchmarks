@@ -45,6 +45,9 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 
 ### 4. Подключение страницы
 
+Адрес развёрнутого приёмника `https://mpb-relay.svladimir4102.workers.dev/` прописан в `.github/workflows/pages.yml` по умолчанию; переменная `RESULTS_ENDPOINT` нужна, только чтобы заменить его.
+
+
 GitHub → репозиторий `mobile-pose-benchmarks` → Settings → Secrets and variables → Actions → вкладка **Variables** → New repository variable:
 
 - Name: `RESULTS_ENDPOINT`

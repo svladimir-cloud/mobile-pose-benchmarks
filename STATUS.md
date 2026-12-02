@@ -10,7 +10,7 @@
 
 ## Автодоставка результатов (02.12.2026)
 
-`relay/worker.js` — приёмник (Cloudflare Worker): каждый замер коммитится в ветку `results-inbox` (`results/inbox/`, без имени участника), итог теста — файлом и сводкой в Telegram. Страница отправляет на него, если в репозитории задана переменная Actions `RESULTS_ENDPOINT`. Настройка — `docs/relay.md` (нужны действия владельца: бот Telegram, токен GitHub, воркер Cloudflare). Проверено: `node relay/worker.test.mjs`, сквозной прогон страницы с локальным приёмником (15 замеров + итог, crossOriginIsolated сохраняется). **Пока не развёрнуто.**
+`relay/worker.js` — приёмник (Cloudflare Worker): каждый замер коммитится в ветку `results-inbox` (`results/inbox/`, без имени участника), итог теста — файлом и сводкой в Telegram. Страница отправляет на него, если в репозитории задана переменная Actions `RESULTS_ENDPOINT`. Настройка — `docs/relay.md` (нужны действия владельца: бот Telegram, токен GitHub, воркер Cloudflare). Проверено: `node relay/worker.test.mjs`, сквозной прогон страницы с локальным приёмником (15 замеров + итог, crossOriginIsolated сохраняется). Развёрнуто 02.12.2026: `https://mpb-relay.svladimir4102.workers.dev/` (GitHub, без Telegram), адрес прописан в `pages.yml`.
 
 ## Постановка (уточнена автором 26.11.2026)
 

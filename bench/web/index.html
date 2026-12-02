@@ -57,6 +57,11 @@
   #expert { display:none; }
   #expert.on { display:block; }
   #expert .models { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 10px; }
+  label.check { display:flex; gap:8px; align-items:flex-start; color:var(--fg); font-size:14px; margin-top:10px; }
+  label.check input { width:auto; margin-top:3px; }
+  #camModels { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-top:6px; }
+  #camModels label { display:flex; gap:6px; align-items:center; color:var(--fg); margin:0; font-size:14px; }
+  #camModels input { width:auto; }
   #expert .models label { display:flex; gap:6px; align-items:center; color:var(--fg); }
   #expert .models input { width:auto; }
 </style>
@@ -70,6 +75,7 @@
     <div class="sub">⏱ 1 мин</div>
     <label for="devName">Имя (необязательно)</label><input id="devName" autocomplete="name">
     <label for="devLabel">Модель телефона</label><input id="devLabel" placeholder="например, Samsung Galaxy A54">
+    <div class="muted" id="devHint"></div>
     <div class="row">
       <div><label for="devYear">Год выпуска</label><input id="devYear" inputmode="numeric" placeholder="2023"></div>
       <div><label for="devTemp">Температура, °C</label><input id="devTemp" inputmode="decimal" placeholder="если знаете"></div>
@@ -98,8 +104,14 @@
 
   <section class="card">
     <h2><span class="num">3</span> Тест с камерой <button class="i" data-info="camera" aria-label="Подробнее">i</button></h2>
-    <div class="sub">⏱ 1,5 мин · приседания · необязательно</div>
+    <div class="sub" id="camSub">⏱ 3,5 мин · приседания · необязательно</div>
+    <label>Камера</label>
     <div class="seg" id="facing"><button data-v="user" class="on">Фронтальная</button><button data-v="environment">Основная</button></div>
+    <label>Длительность на одну модель</label>
+    <div class="seg" id="camDur"><button data-v="30">30 с</button><button data-v="60" class="on">1 мин</button><button data-v="120">2 мин</button></div>
+    <details id="camModelsBox"><summary>Модели (<span id="camModelsN">3</span>)</summary><div class="muted">По умолчанию — три самые быстрые в основном тесте.</div><div class="models" id="camModels"></div></details>
+    <label class="check"><input type="checkbox" id="camCount"> Я буду считать приседания — после каждой модели страница спросит, сколько их было</label>
+    <label class="check"><input type="checkbox" id="camPoints"> Сохранять координаты точек скелета (нужно, чтобы проверить подсчёт повторений; видео не сохраняется)</label>
     <div style="margin-top:10px"><button class="big alt" id="btnCam">Запустить тест с камерой</button></div>
   </section>
 
@@ -154,6 +166,9 @@
   </section>
 </main>
 
+<dialog id="repsDlg"><p id="repsText">Сколько приседаний вы сделали, пока работала эта модель?</p>
+  <input id="repsInput" inputmode="numeric" placeholder="число" style="margin-bottom:10px">
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button id="repsSkip" type="button" style="background:var(--line);color:var(--fg)">Не считал(а)</button><button id="repsOk" type="button">Дальше</button></div></dialog>
 <dialog id="info"><div id="infoText"></div><form method="dialog" style="text-align:right"><button>Понятно</button></form></dialog>
 <script type="module" src="js/app.js"></script>
 </body>

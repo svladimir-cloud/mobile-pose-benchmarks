@@ -162,7 +162,8 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
   document.addEventListener("visibilitychange", hiddenWatch);
   try {
     adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, source.video, ui);
-    const store = params.store_frames && source.kind !== "camera";
+    // точки с камеры — биометрические данные участника: только с его согласия (store_camera_points)
+    const store = params.store_frames && (source.kind !== "camera" || params.store_camera_points === true);
     const frames = [];
     const lat = [], e2e = [];
     let heap = heapMb() || 0;
@@ -186,6 +187,9 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     const limitFrames = mode === "long" ? Infinity : params.measure_frames;
     const minutes = [];
     let minuteStart = start, mLat = [], mFrames = 0;
+    // частота по интервалам (interval_s, например 10 с) — тренд нагрева и камеры за прогон
+    const intervals = [];
+    let ivStart = start, ivLat = [], ivFrames = 0;
     let lastUi = 0;
     while (!hidden && processed < limitFrames && now() - start < limitMs) {
       const f = pending || (await source.next());
@@ -203,6 +207,14 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
       if (f.frameTs && f.frameTs <= t2) e2e.push(t2 - f.frameTs);
       if (store) frames.push({ i: processed - 1, media_time_s: round(f.mediaTime, 4), t_ms: round(t0 - start, 1), infer_ms: round(t1 - t0, 2), kps: roundKps(r.kps) });
       mLat.push(t1 - t0); mFrames++;
+      if (params.interval_s) {
+        ivLat.push(t1 - t0); ivFrames++;
+        if (t2 - ivStart >= params.interval_s * 1000) {
+          const s = summarize(ivLat);
+          intervals.push({ t_end_s: round((t2 - start) / 1000, 1), fps: round(ivFrames / ((t2 - ivStart) / 1000), 2), p50: s.p50, p95: s.p95 });
+          ivStart = t2; ivLat = []; ivFrames = 0;
+        }
+      }
       if (mode === "long" && t2 - minuteStart >= 60000) {
         const s = summarize(mLat), b = await readBattery();
         minutes.push({ minute: minutes.length + 1, fps: round(mFrames / ((t2 - minuteStart) / 1000), 2), p50: s.p50, p95: s.p95, battery: b ? b.level : null });
@@ -233,6 +245,13 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
       doc.timing.per_minute = minutes;
       const full = minutes.filter((m) => !m.partial);
       doc.timing.fps_ratio_10_1 = full.length >= 2 ? round(full[full.length - 1].fps / full[0].fps, 3) : null;
+    }
+    if (params.interval_s) {
+      if (ivFrames > 0) {
+        const s = summarize(ivLat);
+        intervals.push({ t_end_s: round((now() - start) / 1000, 1), fps: round(ivFrames / ((now() - ivStart) / 1000), 2), p50: s.p50, p95: s.p95, partial: true });
+      }
+      doc.timing.per_interval = intervals;
     }
     doc.memory.js_heap_mb_peak = heap || null;
     if (store) doc.frames = frames;

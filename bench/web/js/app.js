@@ -10,19 +10,20 @@ const FPS_TARGET = 10;   // рабочий ориентир; окончател�
 const QS = new URLSearchParams(location.search);
 const MAIN_VIDEO = "exercise-mix";
 const CAMERA_MODELS = ["blazepose-lite", "blazepose-full", "movenet-lightning"];   // если основной тест ещё не проходили
-const CAMERA_SECONDS = 20, CAMERA_COUNTDOWN = 10;
+const CAMERA_COUNTDOWN = 10, CAMERA_INTERVAL_S = 10;
 
 const INFO = {
   about: `<p>Эту страницу сделали Сутер Владимир и Удинцев Евгений в рамках стартапа — для статьи о сравнении инструментов извлечения ключевых точек скелета.</p>
     <p>Мы делаем веб-приложение для дистанционной реабилитации (в том числе кардиореабилитации): пациент выполняет упражнения дома перед камерой телефона, приложение прямо в браузере отслеживает технику и подсказывает, а врачу уходит отчёт о занятии — видео при этом никуда не передаётся.</p>
     <p>Страница проверяет, насколько быстро ваш телефон находит положение тела человека на видео — прямо в браузере, без отправки видео куда-либо. Проверяются 15 вариантов нейросетевых моделей.</p>`,
-  device: `<p>Модель и год телефона нужны, чтобы понять, на каких телефонах всё работает. Имя — только чтобы исследователь мог уточнить детали; в открытые данные оно не попадает.</p>
+  device: `<p>Модель и год телефона нужны, чтобы понять, на каких телефонах всё работает. На Android модель обычно определяется сама — проверьте её. iPhone модель не сообщает: посмотрите в «Настройки → Основные → Об этом устройстве». Имя — только чтобы исследователь мог уточнить детали; в открытые данные оно не попадает.</p>
     <p>Температуру можно не заполнять. Перед тестом лучше, чтобы телефон не был горячим и не стоял на зарядке.</p>`,
   main: `<p>По очереди запускаются 15 вариантов моделей на заранее записанном видео упражнений. Делать ничего не нужно — просто подождите <b>8–15 минут</b>.</p>
     <p>Не блокируйте экран, не сворачивайте браузер, не ставьте телефон на зарядку. Первый запуск дольше: скачиваются модели (≈ 270 МБ, лучше по Wi-Fi).</p>`,
-  camera: `<p>Необязательная проверка на живой камере: 3 самые быстрые модели по ${CAMERA_SECONDS} секунд (≈ 1,5 минуты).</p>
-    <p>Поставьте телефон вертикально (на полку или прислоните), отойдите на 2–3 метра, чтобы в кадре было видно всё тело, и <b>всё это время делайте приседания в привычном темпе</b>. Перед началом будет отсчёт ${CAMERA_COUNTDOWN} секунд.</p>
-    <p>Видео с камеры никуда не отправляется.</p>`,
+  camera: `<p>Необязательная проверка на живой камере: по умолчанию 3 самые быстрые модели по 1 минуте. Длительность и модели можно выбрать.</p>
+    <p>Поставьте телефон вертикально (на полку или прислоните), отойдите на 2–3 метра, чтобы в кадре было видно всё тело, и <b>делайте приседания в привычном темпе</b>. Перед началом будет отсчёт ${CAMERA_COUNTDOWN} секунд. Можно отдыхать стоя в кадре.</p>
+    <p>Если отметить «Я буду считать приседания», после каждой модели страница спросит, сколько их было, — так мы проверим, правильно ли их считает программа.</p>
+    <p>Видео с камеры никуда не отправляется. Координаты точек скелета сохраняются, только если отметить это: по ним можно посчитать повторения, но они описывают ваши движения, поэтому по умолчанию не сохраняются.</p>`,
   results: `<p>«Отправить результаты» открывает меню «Поделиться» — выберите мессенджер или почту и отправьте файл Сутеру Владимиру или Удинцеву Евгению. «Скачать файл» сохраняет тот же файл на телефон.</p>
     <p>В файле только числа: скорость моделей и координаты точек на тестовом видео. Видео с камеры и фото в нём нет.</p>`,
 };
@@ -56,6 +57,12 @@ async function init() {
   };
   $("btnMain").onclick = startMain;
   $("btnCam").onclick = startCamera;
+  for (const b of $("camDur").querySelectorAll("button")) b.onclick = () => {
+    for (const x of $("camDur").querySelectorAll("button")) x.classList.toggle("on", x === b);
+    updateCamSub();
+  };
+  renderCamModels();
+  decodeDeviceName();
   $("btnShare").onclick = share;
   $("btnDownload").onclick = download;
   $("stop").onclick = () => { state.stop = true; $("stop").disabled = true; $("runSub").textContent = "останавливаю после текущей модели…"; };
@@ -72,6 +79,25 @@ const FORM = ["devName", "devLabel", "devYear", "devTemp"];
 function restoreForm() {
   for (const id of FORM) { try { const v = localStorage.getItem("mpb." + id); if (v) $(id).value = v; } catch { /* нет */ } }
   if (!$("devLabel").value) $("devLabel").value = state.device.ua_model || "";
+  if (/iPhone|iPad/.test(state.device.ua)) $("devHint").textContent = "iPhone не сообщает модель: «Настройки → Основные → Об этом устройстве».";
+}
+
+// Код модели Android (UA-CH, например SM-S721B) -> название по таблице Google Play (tools/device_names.py)
+async function decodeDeviceName() {
+  const code = (state.device.ua_model || "").trim();
+  if (!code) return;
+  try {
+    const r = await fetch(abs("devices.json"));
+    if (!r.ok) return;
+    const t = (await r.json()).models || {};
+    const c = code.toUpperCase();
+    const name = t[c] || t[c.split("/")[0]] || "";
+    state.device.device_name = name;
+    if (!name) { $("devHint").textContent = `Код модели: ${code} — укажите название, если знаете.`; return; }
+    const cur = $("devLabel").value.trim();
+    if (!cur || cur.toUpperCase() === c) $("devLabel").value = `${name} (${code})`;
+    $("devHint").textContent = `Определено по коду ${code}: ${name}. Исправьте, если неверно.`;
+  } catch { /* таблица недоступна — участник введёт сам */ }
 }
 function saveForm() { for (const id of FORM) { try { localStorage.setItem("mpb." + id, $(id).value.trim()); } catch { /* нет */ } } }
 
@@ -123,7 +149,7 @@ function setButtons(running) {
 }
 
 // Общий цикл: plan = [{model, backends, fallback}], kind: "speed"|"long"|"frames"|"images"
-async function runPlan({ plan, kind, source, params, cover, frames, images, test }) {
+async function runPlan({ plan, kind, source, params, cover, frames, images, test, afterRun }) {
   if (state.running || !plan.length) return;
   const batchDocs = [];
   state.running = true; state.stop = false;
@@ -177,6 +203,7 @@ async function runPlan({ plan, kind, source, params, cover, frames, images, test
           if (source && source.src.kind === "video") source.src.video.play().catch(() => {});
           $("coverText").textContent = `Модель ${i + 1} из ${n}`;
         }
+        if (afterRun && doc.status === "ok" && !state.stop) await afterRun(doc);
         addResult(doc, true);
         batchDocs.push(doc);
         await send(doc);
@@ -198,6 +225,7 @@ async function runPlan({ plan, kind, source, params, cover, frames, images, test
     setButtons(false);
     try { if (state.wakeLock) await state.wakeLock.release(); } catch { /* нет */ }
     await sendBatch(batchDocs, test || kind, state.stop);
+    if (kind === "speed" && test === "основной") renderCamModels();
     window.__mpbDone = true;
   }
 }
@@ -226,20 +254,69 @@ function startMain() {
     params: { ...DEFAULT_PARAMS, warmup_frames: wf, warmup_max_s: ws, measure_frames: mf, measure_max_s: ms, seed, pause_s: 1 } });
 }
 
-// Тест с камерой: 3 самые быстрые модели по основному тесту (или по умолчанию), по CAMERA_SECONDS с
-async function startCamera() {
+// Тест с камерой: выбранные модели (по умолчанию 3 самые быстрые по основному тесту), выбранная длительность
+function fastestModels() {
   const ok = state.results.filter((d) => d.status === "ok" && d.mode === "speed" && d.source && d.source.kind === "video" && d.timing && d.timing.e2e_fps);
   ok.sort((a, b) => b.timing.e2e_fps - a.timing.e2e_fps);
+  const out = [];
+  for (const d of ok) {
+    if (!out.find((x) => x.id === d.model.id)) out.push({ id: d.model.id, backend: d.model.backend_actual || d.model.backend_requested });
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
+function renderCamModels() {
+  if (!state.cfg) return;
+  const box = $("camModels");
+  const fast = fastestModels();
+  const def = fast.length ? fast.map((x) => x.id) : CAMERA_MODELS;
+  const keep = state.camTouched ? new Set([...box.querySelectorAll("input:checked")].map((i) => i.value)) : null;
+  box.innerHTML = "";
+  for (const m of browserModels()) {
+    const l = document.createElement("label");
+    const on = keep ? keep.has(m.id) : def.includes(m.id);
+    l.innerHTML = `<input type="checkbox" value="${m.id}" ${on ? "checked" : ""}> ${m.id}`;
+    l.querySelector("input").onchange = () => { state.camTouched = true; updateCamSub(); };
+    box.appendChild(l);
+  }
+  updateCamSub();
+}
+
+function camDuration() { const b = $("camDur").querySelector("button.on"); return b ? Number(b.dataset.v) : 60; }
+function updateCamSub() {
+  const n = $("camModels").querySelectorAll("input:checked").length;
+  $("camModelsN").textContent = String(n);
+  const min = (n * (camDuration() + 15) + CAMERA_COUNTDOWN) / 60;   // + загрузка и прогрев модели
+  $("camSub").textContent = `⏱ ≈ ${Math.max(1, Math.round(min * 2) / 2).toString().replace(".", ",")} мин · приседания · необязательно`;
+}
+
+function askReps(doc, k, n) {
+  return new Promise((resolve) => {
+    const dlg = $("repsDlg");
+    $("repsText").textContent = `Модель ${k} из ${n} готова. Сколько приседаний вы сделали, пока она работала?`;
+    $("repsInput").value = "";
+    const done = (v) => { dlg.close(); resolve(v); };
+    $("repsOk").onclick = () => { const v = parseInt($("repsInput").value, 10); done(Number.isFinite(v) && v >= 0 ? v : null); };
+    $("repsSkip").onclick = () => done(null);
+    dlg.showModal();
+    setTimeout(() => $("repsInput").focus(), 50);
+  });
+}
+
+async function startCamera() {
+  const ids = [...$("camModels").querySelectorAll("input:checked")].map((i) => i.value);
+  if (!ids.length) { $("camModelsBox").open = true; return; }
+  const fast = fastestModels();
   const picked = [];
-  for (const d of ok) if (!picked.find((p) => p.model.id === d.model.id)) {
-    const m = browserModels().find((x) => x.id === d.model.id);
-    if (m) picked.push({ model: m, backends: [d.model.backend_actual || d.model.backend_requested], fallback: false });
-    if (picked.length === 3) break;
-  }
-  if (!picked.length) for (const id of CAMERA_MODELS) {
+  for (const id of ids) {
     const m = browserModels().find((x) => x.id === id);
-    if (m) picked.push({ model: m, backends: preferredBackends(m, state.caps), fallback: true });
+    if (!m) continue;
+    const f = fast.find((x) => x.id === id);
+    // бэкенд — как в основном тесте, иначе — лучший доступный с запасными
+    picked.push(f ? { model: m, backends: [f.backend], fallback: false } : { model: m, backends: preferredBackends(m, state.caps), fallback: true });
   }
+  const dur = camDuration(), count = $("camCount").checked, points = $("camPoints").checked;
   const source = openSource({ kind: "camera", facing: state.facing });
   // отсчёт, пока человек отходит от телефона
   $("run").hidden = false; $("cover").hidden = true; $("stage").classList.remove("covered"); $("countdown").hidden = false;
@@ -248,8 +325,15 @@ async function startCamera() {
   try { await source.ready; } catch (e) { $("countdown").hidden = true; $("runModel").textContent = "Нет доступа к камере"; $("runSub").textContent = e.message; return; }
   for (let s = CAMERA_COUNTDOWN; s > 0; s--) { $("cdNum").textContent = s; await sleep(1000); }
   $("countdown").hidden = true;
+  let k = 0;
   await runPlan({ plan: picked, kind: "speed", test: "камера", cover: false, source,
-    params: { ...DEFAULT_PARAMS, warmup_frames: 30, warmup_max_s: 5, measure_frames: 1e6, measure_max_s: CAMERA_SECONDS, store_frames: false, seed: 0, pause_s: 0 } });
+    afterRun: async (doc) => {
+      k++;
+      doc.params.reps_counting = count;
+      if (count) doc.params.reps_reported = await askReps(doc, k, picked.length);
+    },
+    params: { ...DEFAULT_PARAMS, warmup_frames: 30, warmup_max_s: 5, measure_frames: 1e6, measure_max_s: dur,
+      store_frames: points, store_camera_points: points, interval_s: CAMERA_INTERVAL_S, seed: 0, pause_s: 0 } });
 }
 
 // ---------------------------------------------------------------- результаты

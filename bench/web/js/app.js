@@ -353,7 +353,7 @@ function addResult(doc, isNew) {
 const fmt = (v, d) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-let sent = 0, unsent = 0;
+let sent = 0, unsent = 0, sendError = "";
 function keepLocal(doc) {
   try {
     const all = JSON.parse(localStorage.getItem("mpb.results") || "[]");
@@ -364,7 +364,7 @@ function keepLocal(doc) {
 function updateSendState() {
   const n = state.results.length;
   $("sendState").textContent = !n ? "" : (state.cfg.server || state.cfg.results_endpoint)
-    ? `Результатов: ${n}, отправлено авторам автоматически: ${sent}` + (unsent ? `, не отправлено: ${unsent} — отправьте файл кнопкой выше` : "")
+    ? `Результатов: ${n}, отправлено авторам автоматически: ${sent}` + (unsent ? `, не отправлено: ${unsent} — отправьте файл кнопкой выше (причина: ${sendError || "нет связи"})` : "")
     : `Результатов: ${n}. Отправьте их кнопкой выше.`;
 }
 async function send(doc) {
@@ -372,9 +372,12 @@ async function send(doc) {
     const url = state.cfg.server ? abs("api/result") : state.cfg.results_endpoint;
     if (!url) { keepLocal(doc); return; }
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": state.cfg.server ? "application/json" : "text/plain" }, body: JSON.stringify(doc) });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) {
+      let msg = ""; try { msg = (await r.json()).error || ""; } catch { /* нет тела */ }
+      throw new Error(`HTTP ${r.status}${msg ? ": " + msg : ""}`);
+    }
     sent++;
-  } catch { unsent++; keepLocal(doc); } finally { updateSendState(); }
+  } catch (e) { unsent++; sendError = String(e && e.message || e).slice(0, 160); keepLocal(doc); } finally { updateSendState(); }
 }
 
 // Итог теста — одним файлом авторам (Telegram), если задан приёмник results_endpoint (relay/worker.js)

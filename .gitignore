@@ -18,3 +18,6 @@ datasets/media/*
 _site/
 results/participants.local.csv
 mpb-relay.zip
+
+# прогоны лёгких моделей по прореженным кадрам (f_min v2): сотни МБ, итог — data/reps_*.csv
+results/raw/decimated/

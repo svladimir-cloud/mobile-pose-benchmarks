@@ -1,0 +1,19 @@
+name: relay-check
+# Проверка приёмника результатов (relay/worker.js): запуск при изменении relay/check/ или вручную
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/sleepy-hopper-ycca7l]
+    paths: ["relay/check/**", ".github/workflows/relay-check.yml"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Запросы к приёмнику
+        env:
+          URL: ${{ vars.RESULTS_ENDPOINT || 'https://mpb-relay.svladimir4102.workers.dev/' }}
+        run: |
+          echo "== GET"; curl -sS -m 30 -i "$URL" | head -20 || true
+          echo; echo "== OPTIONS"; curl -sS -m 30 -i -X OPTIONS -H "Origin: https://svladimir-cloud.github.io" "$URL" | head -20 || true
+          echo; echo "== POST"; curl -sS -m 60 -i -X POST -H "Origin: https://svladimir-cloud.github.io" -H "Content-Type: text/plain" --data-binary @relay/check/doc.json "$URL" || true

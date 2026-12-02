@@ -123,8 +123,9 @@ function setButtons(running) {
 }
 
 // Общий цикл: plan = [{model, backends, fallback}], kind: "speed"|"long"|"frames"|"images"
-async function runPlan({ plan, kind, source, params, cover, frames, images }) {
+async function runPlan({ plan, kind, source, params, cover, frames, images, test }) {
   if (state.running || !plan.length) return;
+  const batchDocs = [];
   state.running = true; state.stop = false;
   setButtons(true);
   $("run").hidden = false;
@@ -177,6 +178,7 @@ async function runPlan({ plan, kind, source, params, cover, frames, images }) {
           $("coverText").textContent = `Модель ${i + 1} из ${n}`;
         }
         addResult(doc, true);
+        batchDocs.push(doc);
         await send(doc);
         if (doc.status === "ok" || !p.fallback) break;
       }
@@ -195,6 +197,7 @@ async function runPlan({ plan, kind, source, params, cover, frames, images }) {
     state.running = false;
     setButtons(false);
     try { if (state.wakeLock) await state.wakeLock.release(); } catch { /* нет */ }
+    await sendBatch(batchDocs, test || kind, state.stop);
     window.__mpbDone = true;
   }
 }
@@ -219,7 +222,7 @@ function startMain() {
   // ?warm=5/3&meas=20/5 — только для проверки стенда (короткий прогон)
   const pair = (k, d) => (QS.get(k) || d).split("/").map(Number);
   const [wf, ws] = pair("warm", "50/15"), [mf, ms] = pair("meas", "200/40");
-  runPlan({ plan, kind: "speed", cover: true, source: openSource({ kind: "video", url: mv.url }),
+  runPlan({ plan, kind: "speed", test: "основной", cover: true, source: openSource({ kind: "video", url: mv.url }),
     params: { ...DEFAULT_PARAMS, warmup_frames: wf, warmup_max_s: ws, measure_frames: mf, measure_max_s: ms, seed, pause_s: 1 } });
 }
 
@@ -245,7 +248,7 @@ async function startCamera() {
   try { await source.ready; } catch (e) { $("countdown").hidden = true; $("runModel").textContent = "Нет доступа к камере"; $("runSub").textContent = e.message; return; }
   for (let s = CAMERA_COUNTDOWN; s > 0; s--) { $("cdNum").textContent = s; await sleep(1000); }
   $("countdown").hidden = true;
-  await runPlan({ plan: picked, kind: "speed", cover: false, source,
+  await runPlan({ plan: picked, kind: "speed", test: "камера", cover: false, source,
     params: { ...DEFAULT_PARAMS, warmup_frames: 30, warmup_max_s: 5, measure_frames: 1e6, measure_max_s: CAMERA_SECONDS, store_frames: false, seed: 0, pause_s: 0 } });
 }
 
@@ -276,8 +279,8 @@ function keepLocal(doc) {
 }
 function updateSendState() {
   const n = state.results.length;
-  $("sendState").textContent = !n ? "" : state.cfg.server
-    ? `Результатов: ${n}, отправлено на сервер автоматически: ${sent}` + (unsent ? `, не отправлено: ${unsent} — отправьте файл` : "")
+  $("sendState").textContent = !n ? "" : (state.cfg.server || state.cfg.results_endpoint)
+    ? `Результатов: ${n}, отправлено авторам автоматически: ${sent}` + (unsent ? `, не отправлено: ${unsent} — отправьте файл кнопкой выше` : "")
     : `Результатов: ${n}. Отправьте их кнопкой выше.`;
 }
 async function send(doc) {
@@ -288,6 +291,17 @@ async function send(doc) {
     if (!r.ok) throw new Error("HTTP " + r.status);
     sent++;
   } catch { unsent++; keepLocal(doc); } finally { updateSendState(); }
+}
+
+// Итог теста — одним файлом авторам (Telegram), если задан приёмник results_endpoint (relay/worker.js)
+async function sendBatch(docs, test, stopped) {
+  const url = !state.cfg.server && state.cfg.results_endpoint;
+  if (!url || !docs.length) return;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ kind: "batch", test, stopped: !!stopped, docs }) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+  } catch { /* файл остаётся доступен кнопками «Скачать»/«Поделиться» */ }
 }
 
 function bundle() {
@@ -381,18 +395,18 @@ function startExpert() {
   if (mode === "images") {
     let items = state.cfg.coco.items;
     if (params.coco_limit) items = items.slice(0, params.coco_limit);
-    return runPlan({ plan, kind: "images", images: items, params, cover: false });
+    return runPlan({ plan, kind: "images", images: items, params, cover: false, test: "эксперт: images" });
   }
   if (mode === "frames" || kind === "frames") {
     const url = rest.slice(0, -1).join(":"), name = rest[rest.length - 1];
-    return runPlan({ plan, kind: "frames", frames: { url, name }, params, cover: false });
+    return runPlan({ plan, kind: "frames", frames: { url, name }, params, cover: false, test: "эксперт: frames" });
   }
   let spec;
   if (kind === "local") spec = { kind: "video", url: state.localUrl, name: "local-" + state.localName };
   else if (kind === "camera") spec = { kind, facing: rest[0] };
   else spec = { kind, url: rest.join(":") };
   // тестовый ролик и в режиме исследователя закрыт заставкой; камеру и своё видео из галереи — показываем
-  return runPlan({ plan, kind: mode === "long" ? "long" : "speed", source: openSource(spec), params, cover: kind === "video" });
+  return runPlan({ plan, kind: mode === "long" ? "long" : "speed", source: openSource(spec), params, cover: kind === "video", test: `эксперт: ${mode}, ${kind}` });
 }
 
 // автозапуск: ?auto=1 — основной тест; ?auto=1&mode=…&source=…&models=…&backend=… — режим исследователя

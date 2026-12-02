@@ -44,7 +44,7 @@ from fmin import decimate_indices  # noqa: E402
 
 FREQS = [3, 4, 5, 6, 8, 10, 12, 15, 20, 30]
 DEFAULT_SIDE = {"arm_raise": "max"}
-ROW_COLS = ["source_file", "model", "segment", "exercise", "tempo", "view", "side", "smooth", "thr",
+ROW_COLS = ["source_file", "model", "segment", "exercise", "tempo", "view", "side", "smooth", "thr", "t0", "t1",
             "f_hz", "phase", "n_frames", "reps_true", "reps_counted", "count_err", "period_s",
             "frames_per_rep", "amp_mae_deg", "amp_max_deg"]
 SUM_COLS = ["model", "segment", "exercise", "tempo", "view", "side", "smooth", "thr", "reps_true",
@@ -109,6 +109,44 @@ def amp_errors(reps, ref_reps):
     return (float(np.mean(a)), float(np.max(a))) if a else (float("nan"), float("nan"))
 
 
+def still_bounds(t, kps, thr=0.15, min_s=0.5):
+    """Отрезки неподвижности: медианная скорость точек < thr высоты человека в секунду не менее min_s.
+    Возвращает список (t_start, t_end). Используется для обрезки ролика: подход к телефону и уход от него
+    не считаются, упражнение — от начала первой паузы до конца последней (участник стоит 2–3 с в начале и конце)."""
+    if len(t) < 3:
+        return []
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            y = kps[:, :, 1]
+            bh = np.nanmax(y, 1) - np.nanmin(y, 1)
+            step = np.linalg.norm(np.diff(kps[:, :, :2], axis=0), axis=2)
+            v = np.nanmedian(step, axis=1) / bh[1:] / np.diff(t)
+    v = np.convolve(np.nan_to_num(v, nan=9.0), np.ones(5) / 5, "same")
+    still = np.r_[False, v < thr]
+    runs, st = [], None
+    for i, ok in enumerate(still):
+        if ok and st is None:
+            st = i
+        if (not ok or i == len(still) - 1) and st is not None:
+            e = i if ok else i - 1
+            if t[e] - t[st] >= min_s:
+                runs.append((float(t[st]), float(t[e])))
+            st = None
+    return runs
+
+
+def resolve_segment(t, kps, seg):
+    """t0/t1 из truth.json; если их нет и trim != 'none' — от первой до последней паузы неподвижности."""
+    if seg.get("t0") is not None or seg.get("t1") is not None or seg.get("trim", "still") == "none":
+        return seg
+    runs = still_bounds(t, kps)
+    if len(runs) >= 2:
+        seg = {**seg, "t0": runs[0][0], "t1": runs[-1][1], "_trim": "still"}
+    return seg
+
+
 def segment_mask(t, seg):
     t0 = seg.get("t0")
     t1 = seg.get("t1")
@@ -123,6 +161,7 @@ def segment_mask(t, seg):
 def analyze_series(t, kps, seg, smooth, thr, min_score=0.3, low_frac=0.3, high_frac=0.7,
                    freqs=FREQS, n_phases=4):
     """Режим decimate для одного отрезка: строки по (частота, фаза)."""
+    seg = resolve_segment(t, kps, seg)
     m = segment_mask(t, seg)
     t, kps = t[m], kps[m]
     ex, side = seg["exercise"], seg.get("side") or DEFAULT_SIDE.get(seg["exercise"], "both")
@@ -147,6 +186,7 @@ def analyze_series(t, kps, seg, smooth, thr, min_score=0.3, low_frac=0.3, high_f
             mae, mx = amp_errors(reps, full)
             rows.append({"segment": seg.get("_id", 0), "exercise": ex, "tempo": seg.get("tempo", ""),
                          "view": seg.get("view", ""), "side": side, "smooth": smooth, "thr": thr,
+                         "t0": round(float(t[0]), 2), "t1": round(float(t[-1]), 2),
                          "f_hz": f, "phase": p, "n_frames": len(idx), "reps_true": n_true,
                          "reps_counted": len(reps), "count_err": len(reps) - n_true,
                          "period_s": round(period, 3), "frames_per_rep": round(f * period, 2),
@@ -155,7 +195,10 @@ def analyze_series(t, kps, seg, smooth, thr, min_score=0.3, low_frac=0.3, high_f
 
 
 def count_run(t, kps, seg, smooth, min_score=0.3, low_frac=0.3, high_frac=0.7):
-    """Режим count: счёт по готовому прогону (пороги — по нему самому)."""
+    """Режим count: счёт по готовому прогону (пороги — по нему самому).
+    Границы отрезка — из seg (t0/t1); для прогонов на прореженных кадрах их лучше брать с опорного прогона
+    (--bounds-from), чтобы обрезка не зависела от частоты."""
+    seg = resolve_segment(t, kps, seg)
     m = segment_mask(t, seg)
     t, kps = t[m], kps[m]
     ex, side = seg["exercise"], seg.get("side") or DEFAULT_SIDE.get(seg["exercise"], "both")
@@ -167,6 +210,7 @@ def count_run(t, kps, seg, smooth, min_score=0.3, low_frac=0.3, high_frac=0.7):
     f = series_fps(t)
     return {"segment": seg.get("_id", 0), "exercise": ex, "tempo": seg.get("tempo", ""),
             "view": seg.get("view", ""), "side": side, "smooth": smooth, "thr": "own",
+            "t0": round(float(t[0]), 2) if len(t) else None, "t1": round(float(t[-1]), 2) if len(t) else None,
             "n_frames": int(len(t)), "reps_true": n_true, "reps_counted": len(reps),
             "count_err": len(reps) - n_true, "period_s": round(period, 3),
             "frames_per_rep": round(f * period, 2), "amp_mae_deg": float("nan"), "amp_max_deg": float("nan"),
@@ -234,6 +278,8 @@ def main(argv=None):
     ap.add_argument("--phases", type=int, default=4)
     ap.add_argument("--side", default=None, help="переопределить сторону для всех отрезков")
     ap.add_argument("--min-score", type=float, default=0.3)
+    ap.add_argument("--bounds-from", default=None,
+                    help="result-json полной частоты (опорный прогон): границы отрезков по паузам берутся с него")
     ap.add_argument("--out", default=None)
     ap.add_argument("--summary-out", default=None)
     a = ap.parse_args(argv)
@@ -241,6 +287,12 @@ def main(argv=None):
     if a.side:
         for s in segs:
             s["side"] = a.side
+    if a.bounds_from:
+        bdoc = C.load_json(a.bounds_from)
+        bt, bk, _ = X.frames_to_arrays(bdoc["frames"])
+        segs = [resolve_segment(bt, bk, s) for s in segs]
+        for s in segs:
+            print(f"отрезок {s['_id']}: {s.get('t0')}–{s.get('t1')} с (по {os.path.basename(a.bounds_from)})", file=sys.stderr)
     rows = []
     for path in a.inputs:
         doc = C.load_json(path)

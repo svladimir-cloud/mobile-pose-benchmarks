@@ -23,7 +23,7 @@ import threading
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "bench" / "web"
@@ -36,6 +36,8 @@ RAW = ROOT / "results" / "raw"
 RUNS_LOG = ROOT / "logs" / "runs.md"
 CERT_DIR = ROOT / "bench" / ".cert"
 MAX_POST = 64 * 1024 * 1024
+MAX_VIDEO = 512 * 1024 * 1024
+RECORDINGS = ROOT / "datasets" / "media" / "recordings"
 _log_lock = threading.Lock()
 
 for ext, mt in {".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm",
@@ -179,6 +181,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/video":
+            return self.save_video()
         if path != "/api/result":
             return self.send_error(HTTPStatus.NOT_FOUND)
         n = int(self.headers.get("Content-Length") or 0)
@@ -191,6 +195,26 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(HTTPStatus.BAD_REQUEST, "ожидается JSON mpb-result")
         name = save_result(doc)
         self.send_json({"ok": True, "file": name})
+
+    def save_video(self):
+        """Запись упражнения со страницы rec.html -> datasets/media/recordings/<имя> (не в git)."""
+        name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.(mp4|webm)", name):
+            return self.send_error(HTTPStatus.BAD_REQUEST, "имя файла: [A-Za-z0-9._-]+.mp4|webm")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > MAX_VIDEO:
+            return self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        RECORDINGS.mkdir(parents=True, exist_ok=True)
+        target = RECORDINGS / name
+        with open(target, "wb") as f:
+            left = n
+            while left > 0:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        self.send_json({"ok": True, "file": str(target.relative_to(ROOT))})
 
     # ---------- ответы ----------
     def config(self) -> dict:

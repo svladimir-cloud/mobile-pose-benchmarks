@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Запись и без записи</title>
+<script src="coi-sw-register.js"></script>
+<style>
+  :root { --bg:#f6f6f3; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e3e3df; --ok:#15803d; --bad:#b91c1c; --acc:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ededea; --muted:#a3a39e; --card:#1f1f1e; --line:#33332f; --ok:#4ade80; --bad:#f87171; --acc:#60a5fa; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:560px; margin:0 auto; padding:14px 16px 40px; }
+  h1 { font-size:21px; margin:4px 0 12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+  .card[hidden] { display:none; }
+  label { display:block; margin:8px 0 3px; font-size:13px; color:var(--muted); }
+  input { width:100%; padding:10px 11px; font-size:16px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  button.big { width:100%; padding:18px; font-size:20px; font-weight:700; border-radius:14px; border:0; background:var(--acc); color:#fff; cursor:pointer; margin-top:12px; }
+  button.big.alt { background:transparent; color:var(--acc); border:2px solid var(--acc); font-size:16px; padding:13px; }
+  button:disabled { opacity:.45; }
+  ol { padding-left:20px; margin:6px 0; } li { margin:3px 0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .stage { position:relative; background:#000; border-radius:12px; overflow:hidden; display:flex; justify-content:center; min-height:60vh; }
+  .stage video { max-width:100%; max-height:70vh; display:block; }
+  .stage canvas { position:absolute; inset:0; margin:auto; max-width:100%; max-height:70vh; pointer-events:none; }
+  .stage.covered video, .stage.covered canvas { opacity:.15; }
+  .hud { position:absolute; left:0; right:0; top:0; padding:10px; text-align:center; color:#fff; text-shadow:0 2px 8px #000; }
+  #big { font-size:clamp(40px, 12vw, 84px); font-weight:800; line-height:1.05; }
+  #bigSub { font-size:18px; opacity:.9; }
+  .bar { height:10px; background:var(--line); border-radius:6px; overflow:hidden; margin:10px 0 6px; }
+  .bar > div { height:100%; width:0; background:var(--acc); transition:width .4s; }
+  .stop { margin-top:8px; background:transparent; border:0; color:var(--bad); font-size:15px; cursor:pointer; padding:6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <section class="card" id="setup">
+    <h1>Камера с записью и без записи</h1>
+    <ol>
+      <li>Поставьте телефон <b>вертикально</b> на высоте ≈ 1 м, экраном к себе (фронтальная камера).</li>
+      <li>Стул — в 2,5–3 м, <b>вполоборота</b> к телефону (≈ 45°), чтобы в кадре было видно всё тело.</li>
+      <li>Нажмите «Начать», сядьте на стул и выполняйте по командам: <b>руки скрещены на груди, встать по сигналу и сесть</b>.</li>
+      <li>Между подходами — отдых. Когда телефон скажет «Упражнения закончены», можно уходить: он досчитает сам и отправит результаты.</li>
+    </ol>
+    <p class="muted">Не блокируйте экран, не сворачивайте браузер, не ставьте на зарядку. Включите звук — команды подаются голосом и сигналами.</p>
+    <label for="devLabel">Телефон</label><input id="devLabel" placeholder="например, iPhone 16">
+    <p class="muted" id="plan">…</p>
+    <button class="big" id="btnStart">Начать</button>
+  </section>
+
+  <section class="card" id="run" hidden>
+    <div class="stage" id="stage">
+      <video id="video" muted playsinline></video>
+      <canvas id="overlay"></canvas>
+      <div class="hud"><div id="big">—</div><div id="bigSub"></div></div>
+    </div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="muted" id="status"></div>
+    <button class="stop" id="btnStop">Остановить</button>
+  </section>
+
+  <section class="card" id="done" hidden>
+    <h1 id="doneText">Готово</h1>
+    <button class="big alt" id="btnResults" hidden>Скачать результаты</button>
+    <div id="videosBox" hidden>
+      <p class="muted" id="videosText"></p>
+      <button class="big" id="btnVideos">Сохранить видео</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="js/rec.js"></script>
+</body>
+</html>

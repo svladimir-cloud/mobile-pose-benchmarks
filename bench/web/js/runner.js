@@ -8,7 +8,7 @@ import { Loader, SKELETON, abs, now, round, sleep, srcSize, summarize } from "./
 export const LOAD_TIMEOUT_MS = 60000, FRAME_TIMEOUT_MS = 30000;
 // первый кадр на WebGL в Safari включает компиляцию шейдеров: на iPhone до 50 с (замеры 01.12.2026)
 export const FIRST_FRAME_TIMEOUT_MS = 120000;
-function withTimeout(p, ms, what) {
+export function withTimeout(p, ms, what) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`тайм-аут ${ms / 1000} с: ${what}`)), ms); })])
     .finally(() => clearTimeout(t));
@@ -49,7 +49,12 @@ export class VideoSource {
     const s = this.kind === "camera" ? this.video.srcObject.getVideoTracks()[0].getSettings() : {};
     return { kind: this.kind, name: this.name, width: w, height: h, fps: s.frameRate || null, facing: this.kind === "camera" ? this.facing : null };
   }
-  restart() { if (this.kind === "video") this.video.currentTime = 0; }
+  // перемотка в начало; ждём seeked, иначе первым замеряемым кадром может оказаться кадр до перемотки
+  async restart() {
+    if (this.kind !== "video") return;
+    const v = this.video;
+    await new Promise((r) => { const t = setTimeout(r, 2000); v.addEventListener("seeked", () => { clearTimeout(t); r(); }, { once: true }); v.currentTime = 0; });
+  }
   // следующий новый кадр: { ts, mediaTime, presented, frameTs }
   next() {
     const v = this.video;
@@ -76,7 +81,7 @@ export class VideoSource {
   }
 }
 
-function drawSkeleton(canvas, src, kps, thr = 0.3) {
+export function drawSkeleton(canvas, src, kps, thr = 0.3) {
   const { w, h } = srcSize(src);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const ctx = canvas.getContext("2d");
@@ -94,7 +99,7 @@ function drawSkeleton(canvas, src, kps, thr = 0.3) {
   for (const p of kps) if (p[2] >= thr) { ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 6.283); ctx.fill(); }
 }
 
-const roundKps = (kps) => (kps ? kps.map((p) => [round(p[0], 1), round(p[1], 1), round(p[2], 3)]) : null);
+export const roundKps = (kps) => (kps ? kps.map((p) => [round(p[0], 1), round(p[1], 1), round(p[2], 3)]) : null);
 
 // Покадровые события трекинга (docs/result_format.md):
 //   det_ran    — на кадре запускался детектор человека (RTMPose — точно; модели, которые этого не сообщают, — null);
@@ -102,7 +107,7 @@ const roundKps = (kps) => (kps ? kps.map((p) => [round(p[0], 1), round(p[1], 1),
 //   lost       — первый кадр без человека после кадра с человеком;
 //   reacq      — первый кадр с человеком после потери.
 // Счётчики ведутся всегда (и для камеры без сохранения точек): это не биометрические данные.
-function eventTracker() {
+export function eventTracker() {
   let prevFound = null;
   const c = { frames: 0, no_person: 0, lost: 0, reacq: 0, det_ran: 0, det_known: 0, track_lost: 0 };
   const latDet = [], latNoDet = [];
@@ -136,7 +141,7 @@ function eventTracker() {
 }
 
 // ---------------------------------------------------------------- общий каркас результата
-function baseDoc(ctx, model, backend, mode) {
+export function baseDoc(ctx, model, backend, mode) {
   return {
     schema: "mpb-result/2", run_id: ctx.newId(), batch_id: ctx.batchId, created_at: new Date().toISOString(),
     mode, env: ctx.env, status: "ok", error: null,
@@ -163,7 +168,7 @@ function initTimeout(p, loader, ms) {
   })]).finally(() => clearInterval(timer));
 }
 
-async function setupAdapter(ctx, doc, model, backend, adapterOpts, firstSrc, ui) {
+export async function setupAdapter(ctx, doc, model, backend, adapterOpts, firstSrc, ui) {
   const loader = new Loader((got, total) => ui && ui.download && ui.download(got, total));
   const adapter = await initTimeout(createAdapter(model, backend, adapterOpts, loader, ctx.models), loader, LOAD_TIMEOUT_MS);
   const ls = loader.summary();
@@ -218,7 +223,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     }
     // замер
     ui.phase(mode === "long" ? "длительный прогон" : "замер");
-    source.restart();
+    await source.restart();
     let f0 = await source.next();
     const start = now();
     const firstPresented = f0.presented;

@@ -18,6 +18,9 @@ ssh root@<IP сервера>                   # проверка входа
 
 ## 2. Docker и репозиторий (на сервере)
 
+**Если на сервере VPN** (WireGuard, OpenVPN и др. с пересылкой пакетов): Docker при запуске ставит политику цепочки `FORWARD` в `DROP`, и VPN может перестать пропускать трафик. До установки запомните `sudo iptables -S FORWARD | head -1`; после — проверьте, что VPN работает и политика та же. Если стала `DROP`, а была `ACCEPT`: `sudo iptables -P FORWARD ACCEPT` и в `/etc/docker/daemon.json` — `{"ip-forward-no-drop": true}` (Docker Engine 28+), затем `sudo systemctl restart docker`. Туннельному режиму порты 80/443 не нужны — не запускайте `--profile domain`, если их занимает VPN или nginx.
+
+
 ```bash
 curl -fsSL https://get.docker.com | sh
 git clone -b claude/sleepy-hopper-ycca7l https://github.com/svladimir-cloud/mobile-pose-benchmarks /opt/mpb
@@ -55,7 +58,7 @@ sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapf
 ## 4. Проверка
 
 ```bash
-curl -s localhost:8080/api/health                 # {"ok": true}
+curl -s localhost:18080/api/health                # {"ok": true}  (порт на хосте — BENCH_PORT, по умолчанию 18080)
 docker compose logs -f bench                      # запросы страницы, POST /api/result и /api/video
 ```
 

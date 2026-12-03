@@ -17,7 +17,9 @@ services:
       - ../logs:/app/logs
       - ../datasets/media/recordings:/app/datasets/media/recordings
     ports:
-      - "127.0.0.1:8080:8080"   # с самого хоста: http://localhost:8080/
+      # только для проверки с самого сервера: http://localhost:18080/ (туннель и Caddy ходят внутри сети контейнеров);
+      # порт на хосте меняется переменной BENCH_PORT, если 18080 занят
+      - "127.0.0.1:${BENCH_PORT:-18080}:8080"
 
   # быстрый туннель Cloudflare: HTTPS без домена и без открытых портов; адрес меняется при каждом перезапуске
   tunnel:

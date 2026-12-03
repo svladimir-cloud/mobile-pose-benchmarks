@@ -1,6 +1,6 @@
 // Страница участника: устройство -> основной тест (тестовое видео, скрыто) -> тест с камерой (необязательно)
 // -> отправка результатов. Режим исследователя (все режимы и параметры) — ?expert=1.
-import { detectCapabilities, detectDevice, readBattery } from "./caps.js";
+import { detectCapabilities, detectDevice, fallbackLabel, readBattery } from "./caps.js";
 import { BACKENDS, preferredBackends } from "./models.js";
 import { DEFAULT_PARAMS, VideoSource, runFrames, runImages, runRealtime } from "./runner.js";
 import { abs, newId, shuffle, sleep } from "./util.js";
@@ -78,7 +78,7 @@ async function init() {
 const FORM = ["devName", "devLabel", "devYear", "devTemp"];
 function restoreForm() {
   for (const id of FORM) { try { const v = localStorage.getItem("mpb." + id); if (v) $(id).value = v; } catch { /* нет */ } }
-  if (!$("devLabel").value) $("devLabel").value = state.device.ua_model || "";
+  if (!$("devLabel").value) $("devLabel").value = state.device.ua_model || (state.device.mobile ? "" : fallbackLabel(state.device));
   if (/iPhone|iPad/.test(state.device.ua)) $("devHint").textContent = "iPhone не сообщает модель: «Настройки → Основные → Об этом устройстве».";
 }
 

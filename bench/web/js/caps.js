@@ -74,3 +74,11 @@ export async function readBattery() {
 export function heapMb() {
   return performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e5) / 10 : null;
 }
+
+// Подпись устройства, когда модель неизвестна (компьютер, iPhone, Mac): «Windows · Chrome 158»
+export function fallbackLabel(dev) {
+  const ua = dev.ua || "";
+  const os = dev.platform || (/Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "");
+  const br = [dev.browser !== "unknown" ? dev.browser : "", String(dev.browser_version || "").split(".")[0]].filter(Boolean).join(" ");
+  return [os, br].filter(Boolean).join(" · ");
+}

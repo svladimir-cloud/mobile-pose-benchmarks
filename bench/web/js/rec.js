@@ -8,7 +8,7 @@
 // В конце (человек уже не нужен) — все кадры первой записи каждой конфигурации (1б).
 // Параметры адресной строки (необязательно): rep=1..4 (повторов пары, по умолчанию 2), facing=environment,
 // models=id:backend,id:backend…, short=1 (короткие отрезки — только проверка стенда), env=…, label=…
-import { detectCapabilities, detectDevice, heapMb, readBattery } from "./caps.js";
+import { detectCapabilities, detectDevice, fallbackLabel, heapMb, readBattery } from "./caps.js";
 import { preferredBackends } from "./models.js";
 import { FRAME_TIMEOUT_MS, VideoSource, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
 import { abs, newId, now, round, shuffle, sleep, srcSize, summarize } from "./util.js";
@@ -47,10 +47,22 @@ async function loadConfig() {
   return { ...(await r.json()), server: false };
 }
 
+// Название устройства: введённое раньше на этом адресе -> по коду модели (Android) -> введённое в прошлых сеансах
+// на этом сервере с этого же браузера (адрес туннеля меняется, а хранилище браузера привязано к адресу)
+// -> «система · браузер»
 async function deviceLabel(device) {
   try { const v = localStorage.getItem("mpb.devLabel"); if (v) return v; } catch { /* нет */ }
   const code = (device.ua_model || "").trim();
-  if (!code) return "";
+  if (!code) {
+    if (S.cfg && S.cfg.server) {
+      try {
+        const all = (await (await fetch(abs("api/rec/sessions"), { cache: "no-store" })).json()).sessions || [];
+        const mine = all.filter((x) => x.ua === navigator.userAgent && x.label).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+        if (mine.length) return mine[0].label;
+      } catch { /* нет связи */ }
+    }
+    return fallbackLabel(device);
+  }
   try {
     const t = (await (await fetch(abs("devices.json"))).json()).models || {};
     const name = t[code.toUpperCase()] || t[code.toUpperCase().split("/")[0]];

@@ -21,7 +21,7 @@ const FACING = QS.get("facing") === "environment" ? "environment" : "user";
 // Упражнение: подъём со стула, руки скрещены на груди, корпус под ~45° к телефону; темп задают сигналы.
 const EX = SHORT
   ? { name: "sit-to-stand-arms-crossed-45", still: 1, reps: 2, period: 1.5, pre: 3, rest: 2, first: 3 }
-  : { name: "sit-to-stand-arms-crossed-45", still: 3, reps: 10, period: 3, pre: 8, rest: 20, first: 20 };
+  : { name: "sit-to-stand-arms-crossed-45", still: 3, reps: 10, period: 3, pre: 8, rest: 7, first: 20 };
 const MEASURE_S = 2 * EX.still + EX.reps * EX.period;
 const REPLAY_WARM_S = 3;                  // запись прогоняется с запасом до начала упражнения (прогрев трекинга)
 const ALL_FRAMES_MAX_S = SHORT ? 120 : 15 * 60;

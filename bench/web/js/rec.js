@@ -565,10 +565,12 @@ async function start() {
         const { doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label });
         doc.params.config_index = k; doc.params.order_in_config = j;
         if (j === 0) doc.cold_start = doc0.cold_start;
+        // имя файла записи — в результате подхода и всех прогонов этой записи (связь «видео ↔ результаты»)
+        const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}`;
+        const file = doc.params.recording ? `${name}.${extOf(doc.params.recording.mime)}` : null;
+        if (file) doc.params.recording.file = file;
         await send(doc);
         if (blob && blob.size && doc.status === "ok") {
-          const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}`;
-          const file = `${name}.${extOf(doc.params.recording.mime)}`;
           await store.put(file, blob);
           const rec = { name, file, info: doc.params.recording, cfgIndex: k, repeat: rep, base, liveRunId: doc.run_id };
           recs.push(rec); pending.push(rec);

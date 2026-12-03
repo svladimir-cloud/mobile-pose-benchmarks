@@ -2,7 +2,7 @@
 #   docker compose --profile tunnel up -d --build   — стенд + туннель Cloudflare (адрес https://….trycloudflare.com, без домена)
 #   docker compose logs tunnel | grep trycloudflare   — узнать адрес
 #   DOMAIN=bench.example.ru docker compose --profile domain up -d --build   — свой домен (VPS, сертификат Let's Encrypt)
-# Результаты, журнал и записи сеансов — в папках репозитория на хосте (../results, ../logs, ../datasets/media/recordings).
+# Результаты, журнал и записи сеансов — на хосте в deploy/data/ (вне git: обновление `git pull` их не трогает).
 services:
   bench:
     build:
@@ -13,9 +13,9 @@ services:
     image: mpb-bench
     restart: unless-stopped
     volumes:
-      - ../results/raw:/app/results/raw
-      - ../logs:/app/logs
-      - ../datasets/media/recordings:/app/datasets/media/recordings
+      - ./data/results:/app/results/raw
+      - ./data/logs:/app/logs
+      - ./data/recordings:/app/datasets/media/recordings
     ports:
       # только для проверки с самого сервера: http://localhost:18080/ (туннель и Caddy ходят внутри сети контейнеров);
       # порт на хосте меняется переменной BENCH_PORT, если 18080 занят

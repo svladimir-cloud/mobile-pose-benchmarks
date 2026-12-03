@@ -24,3 +24,5 @@ results/raw/decimated/
 
 # локальные настройки docker compose (например, BENCH_PORT)
 deploy/.env
+# данные стенда в контейнере (результаты, журнал, записи сеансов)
+deploy/data/

@@ -66,17 +66,17 @@ docker compose logs -f bench                      # запросы страни�
 
 ## 5. Где данные и как забрать на ПК
 
-На сервере в папке репозитория (смонтированы в контейнер, переживают пересборку):
+На сервере в `deploy/data/` — вне git, поэтому `git pull` их не трогает и не конфликтует с ними; смонтированы в контейнер, переживают пересборку:
 
 | Что | Где |
 |---|---|
-| результаты (JSON) | `/opt/mpb/results/raw/` |
-| журнал прогонов | `/opt/mpb/logs/runs.md` |
-| сеансы `rec.html` (видео + результаты + manifest) | `/opt/mpb/datasets/media/recordings/<сеанс>/` |
+| результаты (JSON) | `/opt/mpb/deploy/data/results/` |
+| журнал прогонов | `/opt/mpb/deploy/data/logs/runs.md` |
+| сеансы `rec.html` (видео + результаты + manifest) | `/opt/mpb/deploy/data/recordings/<сеанс>/` |
 
 ```bash
-rsync -av root@<IP>:/opt/mpb/results/raw/ results/raw/
-rsync -av root@<IP>:/opt/mpb/datasets/media/recordings/ datasets/media/recordings/
+rsync -av root@<IP>:/opt/mpb/deploy/data/results/ results/raw/
+rsync -av root@<IP>:/opt/mpb/deploy/data/recordings/ datasets/media/recordings/
 ```
 
 ## Обновление и остановка

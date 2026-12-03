@@ -87,8 +87,7 @@ function configs() {
 
 function estimateMin(n) {
   const live = 2 * REPEATS * (EX.pre + MEASURE_S) + (2 * REPEATS - 1) * EX.rest;
-  const replay = REPEATS * (MEASURE_S + REPLAY_WARM_S) * 2.6;
-  return Math.round((EX.first + n * (20 + live + replay)) / 60);
+  return Math.round((EX.first + 60 + n * (20 + live)) / 60);   // + замер нагрева в начале; прогоны записей — потом, без человека
 }
 
 async function init() {
@@ -133,7 +132,7 @@ async function findResumable() {
     const x = mine[0];
     S.resumeSid = x.session_id;
     const when = x.updated_at ? new Date(x.updated_at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
-    $("resumeText").textContent = `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, досчёт — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
+    $("resumeText").textContent = `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, проверка записей — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
     $("resumeBox").hidden = false;
     $("btnStart").textContent = "Начать новый сеанс";
     $("btnStart").classList.add("alt");
@@ -630,17 +629,26 @@ async function putServer(sid, name, blob) {
   if (!r.ok) throw new Error("HTTP " + r.status);
 }
 // note — показывать ход и итог (крупная подпись и строка состояния); итог держится 2 с, чтобы его было видно
-async function checkpoint(note = "") {
+// keepVideos — видео загрузить, но оставить в браузере (они ещё нужны для прогонов записей в конце сеанса);
+// уже загруженные повторно не отправляются
+const uploadedVideos = new Set();
+async function checkpoint(note = "", keepVideos = false) {
   if (!S.cfg || !S.cfg.server) return false;
   const by = await sessionsInStore();
-  const total = [...by.values()].reduce((n, g) => n + g.docs.length + g.videos.length, 0) + (S.state ? 1 : 0);
+  for (const g of by.values()) g.videos = g.videos.filter((k) => !uploadedVideos.has(k) || !keepVideos);
+  const total = [...by.values()].reduce((n, g) => n + g.docs.length + g.videos.filter((k) => !uploadedVideos.has(k)).length, 0) + (S.state ? 1 : 0);
   let done = 0, failed = 0;
   const show = () => { if (note) { const t = `${note}: ${done} из ${total}…`; setStatus(t); $("bigSub").textContent = t; } };
   show();
   for (const [sid, g] of by) {
     const items = [...g.docs.map((k) => [k, `results/${k.split("/")[1]}.json`]), ...g.videos.map((k) => [k, `video/${k}`])];
     for (const [k, name] of items) {
-      try { const b = await store.get(k); if (b) await putServer(sid, name, b); await store.del(k); done++; } catch { failed++; }
+      const isVideo = name.startsWith("video/");
+      try {
+        if (!(isVideo && uploadedVideos.has(k))) { const b = await store.get(k); if (b) await putServer(sid, name, b); done++; }
+        if (isVideo) uploadedVideos.add(k);
+        if (!(isVideo && keepVideos)) await store.del(k);
+      } catch { failed++; }
       show();
     }
   }
@@ -713,6 +721,58 @@ function downloadResults() {
 // ---------------------------------------------------------------- сценарий
 function extOf(mime) { return /mp4/.test(mime || "") ? "mp4" : "webm"; }
 
+// ---------------------------------------------------------------- замер нагрева
+// Одна и та же модель на одном и том же фрагменте тестового ролика (все кадры подряд), в начале сеанса,
+// после всех подходов (перед прогонами записей) и в конце. Сравнение медианы времени на кадр между точками
+// показывает, насколько телефон замедлился от нагрева к моменту прогонов записей. Две модели: на процессоре
+// (WASM) и на видеокарте (MediaPipe GPU / WebGL) — нагрев влияет на них по-разному.
+const PROBE_SEG = SHORT ? { offset_s: 1, duration_s: 2 } : { offset_s: 3, duration_s: 5 };   // перед отрезком — прогрев
+const PROBE_CONFIGS = [["rtmpose-t", ["wasm"]], ["blazepose-lite", ["gpu"]], ["movenet-lightning", ["webgl"]]];
+function probeConfigs() {
+  const out = [];
+  for (const [id, backs] of PROBE_CONFIGS) {
+    const m = S.cfg.models.find((x) => x.id === id && x.ready);
+    if (!m) continue;
+    const b = backs.find((x) => preferredBackends(m, S.caps).includes(x));
+    if (!b) continue;
+    if (out.some((o) => (o.backend === "wasm") === (b === "wasm"))) continue;   // по одной: процессор и видеокарта
+    out.push({ model: m, backend: b });
+  }
+  return out;
+}
+async function heatProbe(ctx, phase) {
+  const vid = (S.cfg.media || []).find((m) => m.kind === "video" && m.name === "exercise-mix") || (S.cfg.media || []).find((m) => m.kind === "video");
+  if (!vid) return;
+  let blob;
+  try { blob = await (await fetch(abs(vid.url))).blob(); } catch { return; }
+  const ps = probeConfigs();
+  for (let i = 0; i < ps.length && !S.stop; i++) {
+    const { model, backend } = ps[i];
+    setStatus(`Замер нагрева (${phase}) ${i + 1} из ${ps.length}: ${model.id} · ${backend}`); setBar(0);
+    const stepper = new FileStepper($("video"));
+    let adapter = null;
+    const rec = { name: vid.name, file: vid.url.split("/").pop(), info: { ...PROBE_SEG, fps: 30 }, repeat: 1 };
+    try {
+      await stepper.open(blob);
+      await stepper.seek(0);
+      const doc0 = baseDoc(ctx, model, backend, "frames");
+      adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
+      const d = await replay({ ctx, adapter, base: { modelObj: model, backend, model: doc0.model }, stepper, rec, mode: "all", repeat: 1, liveRunId: null, onProgress: setBar });
+      d.params.condition = "heat-probe"; d.params.probe_phase = phase; d.params.recording = null; d.params.probe_video = vid.name;
+      d.cold_start = doc0.cold_start;
+      const bat = await readBattery();
+      d.params.battery = bat;
+      await send(d);
+      (S.state.probes = S.state.probes || []).push({ phase, model: model.id, backend, run_id: d.run_id, status: d.status,
+        p50: d.timing && d.timing.latency_ms ? d.timing.latency_ms.p50 : null, offline_fps: d.timing ? d.timing.offline_fps : null,
+        battery: bat ? bat.level : null, at: new Date().toISOString() });
+    } catch (e) {
+      const d = segDoc(ctx, { modelObj: model, backend, model: { id: model.id } }, "frames", { condition: "heat-probe", probe_phase: phase });
+      d.status = "failed"; d.error = String(e && e.message || e); await send(d);
+    } finally { if (adapter) adapter.dispose(); stepper.close(); }
+  }
+}
+
 async function start(resumeSid) {
   if (S.running) return;
   S.running = true; S.stop = false;
@@ -749,6 +809,12 @@ async function start(resumeSid) {
   await checkpoint();   // state.json нового сеанса — сразу на сервер
   const cam = new VideoSource($("video"));
   let firstDone = false;
+  if (!S.stop) {
+    setBig("Замер нагрева", "до начала упражнений, ~1 мин — можно занять место у стула");
+    say("Короткий замер до начала упражнений. Можно пока занять место у стула");
+    await heatProbe(ctx, resumeSid ? "resume-start" : "start");
+    await checkpoint();
+  }
   try {
     for (const { model, backend, k } of list) {
       if (S.stop) break;
@@ -809,67 +875,74 @@ async function start(resumeSid) {
         if (j < order.length - 1 && !S.stop) { say("Отдых"); await countdown(EX.rest, "Отдых", label); }
       }
       cam.close();
-      // 1а: записи этой конфигурации по виртуальным часам (камера выключена, человек отдыхает)
-      if (pending.length && !S.stop) {
-        say("Отдыхайте. Телефон проверяет запись");
-        $("stage").classList.add("covered");
-        for (const rec of pending) {
-          if (S.stop) break;
-          setBig("Отдыхайте", `${label}: проверка записи ${rec.repeat} из ${pending.length}`);
-          const stepper = new FileStepper($("video"));
-          try {
-            await stepper.open(await store.get(rec.file));
-            const d = await replay({ ctx, adapter, base, stepper, rec, mode: "stream", repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
-            d.params.config_index = k; d.params.config_attempt = attempt;
-            await send(d);
-          } catch (e) {
-            const d = segDoc(ctx, base, "speed", { condition: "replay-stream", repeat: rec.repeat, config_index: k, config_attempt: attempt });
-            d.status = "failed"; d.error = String(e && e.message || e); await send(d);
-          } finally { stepper.close(); }
-        }
-      }
       adapter.dispose();
       // конфигурация засчитана, только если её не прервали; прерванная при продолжении повторяется целиком
       if (!S.stop) st.done[k] = { live: true, attempt, replay_all: null,
-        recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId })) };
+        recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId, stream: null })) };
       setBig("Отдыхайте", "");
-      await checkpoint("Сохраняю на сервер");
+      await checkpoint("Сохраняю на сервер", true);   // видео остаются в браузере до прогонов в конце
     }
-    // 1б: все кадры первой записи каждой конфигурации — без человека (включая конфигурации прошлых запусков)
-    const firsts = [];
+    // Прогоны записей — после всех подходов, без человека (включая конфигурации прошлых запусков):
+    // по каждой конфигурации — все её записи по виртуальным часам (1а), затем все кадры первой записи (1б).
+    if (!S.stop && list.some(({ k }) => st.done[k] && st.done[k].live)) {
+      say("Упражнения закончены. Спасибо! Дальше телефон работает сам, не блокируйте экран");
+      $("stage").classList.add("covered");
+      setBig("Можно отдыхать", "замер нагрева после упражнений");
+      await heatProbe(ctx, "after-live");
+      await checkpoint();
+    }
+    const tasks = [];
     for (const { model, backend, k } of list) {
       const d = st.done[k];
-      if (!model || !d || !d.live || d.replay_all) continue;
-      const r = (d.recordings || []).find((x) => x.repeat === 1);
-      if (r) firsts.push({ name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: 1, liveRunId: r.live_run_id,
-        attempt: d.attempt, base: { modelObj: model, backend } });
+      if (!model || !d || !d.live) continue;
+      const items = [];
+      for (const r of d.recordings || []) {
+        const rec = { name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: r.repeat, liveRunId: r.live_run_id, ref: r };
+        if (!r.stream) items.push({ mode: "stream", rec });
+        if (r.repeat === 1 && !d.replay_all) items.push({ mode: "all", rec });
+      }
+      if (items.length) tasks.push({ k, model, backend, attempt: d.attempt, items });
     }
-    if (firsts.length && !S.stop) {
-      say("Упражнения закончены. Спасибо! Телефон досчитывает, не блокируйте экран");
+    const nItems = tasks.reduce((n, t) => n + t.items.length, 0);
+    if (nItems && !S.stop) {
       $("stage").classList.add("covered");
-      for (let i = 0; i < firsts.length && !S.stop; i++) {
-        const rec = firsts[i];
-        setStatus(`Досчёт ${i + 1} из ${firsts.length}: ${rec.base.modelObj.id} · ${rec.base.backend}`); setBar(0);
-        setBig("Можно отдыхать", `телефон досчитывает: ${i + 1} из ${firsts.length}`);
-        const stepper = new FileStepper($("video"));
-        let adapter = null;
-        try {
-          await stepper.open(await recordingBlob(rec.file));
-          await stepper.seek(rec.info.offset_s);
-          const doc0 = baseDoc(ctx, rec.base.modelObj, rec.base.backend, "frames");
-          adapter = await setupAdapter(ctx, doc0, rec.base.modelObj, rec.base.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
-          const d = await replay({ ctx, adapter, base: { ...rec.base, model: doc0.model }, stepper, rec, mode: "all", repeat: 1, liveRunId: rec.liveRunId, onProgress: setBar });
-          d.cold_start = doc0.cold_start; d.params.config_index = rec.cfgIndex; d.params.config_attempt = rec.attempt;
-          await send(d);
-          if (d.status === "ok") st.done[rec.cfgIndex].replay_all = d.run_id;
-        } catch (e) {
-          const d = segDoc(ctx, rec.base, "frames", { condition: "replay-all", repeat: 1, config_index: rec.cfgIndex, config_attempt: rec.attempt });
-          d.status = "failed"; d.error = String(e && e.message || e); await send(d);
-        } finally { if (adapter) adapter.dispose(); stepper.close(); }
-        await checkpoint("Сохраняю на сервер");
+      let n = 0;
+      for (const t of tasks) {
+        if (S.stop) break;
+        const base0 = { modelObj: t.model, backend: t.backend };
+        let adapter = null, coldStart = null, modelInfo = null;
+        for (const { mode, rec } of t.items) {
+          if (S.stop) break;
+          n++;
+          setStatus(`Проверка записей ${n} из ${nItems}: ${t.model.id} · ${t.backend} · ${mode === "stream" ? "как с камеры" : "все кадры"}`); setBar(0);
+          setBig("Можно отдыхать", `телефон проверяет записи: ${n} из ${nItems}`);
+          const stepper = new FileStepper($("video"));
+          try {
+            await stepper.open(await recordingBlob(rec.file));
+            if (!adapter) {
+              await stepper.seek(rec.info.offset_s);
+              const doc0 = baseDoc(ctx, t.model, t.backend, mode === "stream" ? "speed" : "frames");
+              adapter = await setupAdapter(ctx, doc0, t.model, t.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
+              coldStart = doc0.cold_start; modelInfo = doc0.model;
+            }
+            const d = await replay({ ctx, adapter, base: { ...base0, model: modelInfo }, stepper, rec, mode, repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
+            if (coldStart) { d.cold_start = coldStart; coldStart = null; }
+            d.params.config_index = t.k; d.params.config_attempt = t.attempt;
+            await send(d);
+            if (d.status === "ok") { if (mode === "stream") rec.ref.stream = d.run_id; else st.done[t.k].replay_all = d.run_id; }
+          } catch (e) {
+            const d = segDoc(ctx, { ...base0, model: modelInfo || { id: t.model.id } }, mode === "stream" ? "speed" : "frames",
+              { condition: mode === "stream" ? "replay-stream" : "replay-all", repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt });
+            d.status = "failed"; d.error = String(e && e.message || e); await send(d);
+          } finally { stepper.close(); }
+        }
+        if (adapter) adapter.dispose();
+        await checkpoint("Сохраняю на сервер", true);
       }
     }
+    if (!S.stop) { setBig("Можно отдыхать", "замер нагрева в конце"); await heatProbe(ctx, "end"); }
     st.finished = list.every(({ model, k }) => !model || (st.done[k] && st.done[k].live &&
+      (st.done[k].recordings || []).every((r) => r.stream) &&
       (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
   } catch (e) {
     setStatus("Ошибка: " + (e && e.message || e));

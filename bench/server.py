@@ -380,13 +380,18 @@ def rec_sessions() -> list[dict]:
         except Exception:  # noqa: BLE001
             continue
         done = st.get("done") or {}
-        need_all = [k for k, d in done.items() if any(r.get("repeat") == 1 for r in d.get("recordings") or [])]
+        # прогоны записей: каждая запись по виртуальным часам + все кадры первой записи конфигурации
+        n_need = n_rep = 0
+        for d in done.values():
+            recs = d.get("recordings") or []
+            n_need += len(recs) + (1 if any(r.get("repeat") == 1 for r in recs) else 0)
+            n_rep += sum(1 for r in recs if r.get("stream")) + (1 if d.get("replay_all") else 0)
         out.append({
             "session_id": st.get("session_id"), "label": (st.get("device") or {}).get("label"),
             "ua": (st.get("device") or {}).get("ua"), "created_at": st.get("created_at"), "updated_at": st.get("updated_at"),
             "finished": bool(st.get("finished")), "n_configs": len(st.get("configs") or []),
             "n_live": sum(1 for d in done.values() if d.get("live")),
-            "n_need_all": len(need_all), "n_all": sum(1 for k in need_all if done[k].get("replay_all")),
+            "n_need_all": n_need, "n_all": n_rep,
         })
     return out
 
@@ -434,6 +439,7 @@ def build_rec_manifest(folder: Path) -> dict:
         "updated_at": st.get("updated_at"), "finished": bool(st.get("finished")), "env": d0.get("env"),
         "device": st.get("device"), "seed": st.get("seed"), "repeats": st.get("repeats"), "exercise": st.get("exercise"),
         "order": st.get("configs"), "n_results": len(docs), "n_videos": len(videos),
+        "heat_probes": st.get("probes") or [],
         "configs": [{**c, "recordings": list(c["recordings"].values())} for _, c in sorted(cfgs.items())],
     }
     (folder / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")

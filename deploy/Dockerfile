@@ -11,14 +11,19 @@ COPY tools/vendor.mjs tools/vendor.mjs
 COPY bench/web bench/web
 RUN node tools/vendor.mjs
 
-# --- 2. веса браузерных моделей и детектора -> models/cache (torch и ultralytics только на этом этапе)
-#   MODELS=fetch (по умолчанию) — скачать и экспортировать YOLO, как сборка GitHub Pages (~10 мин, ~2 ГБ временно);
-#   MODELS=local — взять готовую папку models/cache из репозитория (например, скопированную с ПК).
+# --- 2. веса браузерных моделей и детектора -> models/cache
+#   MODELS=pages (по умолчанию) — готовые файлы с GitHub Pages: только скачивание (~300 МБ), без PyTorch, хватает 1 ГБ ОЗУ;
+#   MODELS=fetch — из первоисточников с экспортом YOLO в ONNX, как сборка Pages (~10 мин, ~2 ГБ ОЗУ и ~3 ГБ диска временно);
+#   MODELS=local — готовая папка models/cache из репозитория (например, скопированная с ПК).
 FROM python:3.12-slim AS models
-ARG MODELS=fetch
+ARG MODELS=pages
+ARG PAGES_BASE=https://svladimir-cloud.github.io/mobile-pose-benchmarks/
 WORKDIR /src
 COPY models models
-RUN if [ "$MODELS" = "fetch" ]; then \
+COPY tools/fetch_models_from_site.py tools/
+RUN if [ "$MODELS" = "pages" ]; then \
+      python tools/fetch_models_from_site.py --base "$PAGES_BASE" --out models/cache; \
+    elif [ "$MODELS" = "fetch" ]; then \
       (pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
         || pip install --no-cache-dir torch torchvision) \
       && pip install --no-cache-dir ultralytics==8.4.220 onnx onnxslim \

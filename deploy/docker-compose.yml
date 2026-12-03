@@ -9,7 +9,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        MODELS: ${MODELS:-fetch}   # MODELS=local — взять готовые веса из models/cache
+        MODELS: ${MODELS:-pages}   # pages — готовые веса с GitHub Pages (1 ГБ ОЗУ хватает); fetch — из первоисточников; local — models/cache
     image: mpb-bench
     restart: unless-stopped
     volumes:

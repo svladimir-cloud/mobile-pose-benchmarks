@@ -2,7 +2,7 @@
 
 Зачем свой сервер: страница `rec.html` с него сама загружает записи и результаты сеанса в `datasets/media/recordings/<сеанс>/` (README, `manifest.json`, `results/`, `video/`) — без архива и ручного переноса. Результаты всех тестов — в `results/raw/`.
 
-Нужно: Linux-сервер (VPS) или свой ПК с Docker; 2 ГБ ОЗУ и ~5 ГБ диска на время сборки (PyTorch нужен только для экспорта YOLO и в итоговый образ не попадает; итоговый образ ≈ 0,5 ГБ).
+Нужно: Linux-сервер (VPS) или свой ПК с Docker, **1 ГБ ОЗУ**, ~3 ГБ диска. Работающий стенд занимает 20–80 МБ ОЗУ (замер 03.12.2026: 18 МБ в покое, ≈ 80 МБ при раздаче моделей 4 клиентам одновременно, приём видео 40 МБ памяти не добавил); туннель/Caddy — ещё десятки МБ. Веса по умолчанию берутся готовыми с GitHub Pages (`MODELS=pages`, без PyTorch). Вариант `MODELS=fetch` (из первоисточников с экспортом YOLO через PyTorch) требует на время сборки ~2 ГБ ОЗУ — на сервере с 1 ГБ включите swap (ниже).
 
 ## 1. Ключ SSH (если сервер — VPS)
 
@@ -29,7 +29,7 @@ cd /opt/mpb/deploy
 **Без домена** — HTTPS через бесплатный туннель Cloudflare (адрес вида `https://….trycloudflare.com`, меняется при каждом перезапуске туннеля):
 
 ```bash
-docker compose --profile tunnel up -d --build     # первая сборка ~10–15 мин: скачиваются веса, YOLO экспортируется в ONNX
+docker compose --profile tunnel up -d --build     # первая сборка ~3–5 мин: рантаймы из npm и веса с GitHub Pages
 docker compose logs tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com'
 ```
 
@@ -41,7 +41,16 @@ DOMAIN=bench.example.ru docker compose --profile domain up -d --build
 
 Ссылка для телефона: `<адрес>/rec.html` (основной тест — `<адрес>/`).
 
-Если на ПК уже есть веса в `models/cache/` (после `python models/fetch_models.py --skip-reference`), можно не скачивать их заново: скопировать папку на сервер в `/opt/mpb/models/cache/` и собирать с `MODELS=local docker compose … up -d --build`.
+Откуда веса (`MODELS=… docker compose … up -d --build`):
+- `pages` (по умолчанию) — готовые файлы со страницы GitHub Pages: те же, что получают телефоны;
+- `fetch` — из первоисточников (MediaPipe, Kaggle, OpenMMLab, Ultralytics) с экспортом YOLO в ONNX, как сборка Pages; нужен ~2 ГБ ОЗУ;
+- `local` — папка `models/cache/`, скопированная на сервер с ПК.
+
+Если ОЗУ мало (для `fetch` или если сборка падает с «Killed»), временный swap на 2 ГБ:
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+```
 
 ## 4. Проверка
 

@@ -91,7 +91,8 @@ async function init() {
   $("plan").textContent = `${list.length} конфигураций × ${2 * REPEATS} подходов по ${MEASURE_S} с · с вами ≈ ${estimateMin(list.length)} мин, потом телефон досчитывает сам`;
   if (!list.length) { $("btnStart").disabled = true; $("plan").textContent = "Нет доступных моделей"; }
   if (!recOk) $("plan").textContent += " · запись видео в этом браузере недоступна — будут только подходы без записи";
-  $("btnStart").onclick = start;
+  $("btnStart").onclick = () => start(null);
+  $("btnResume").onclick = () => start(S.resumeSid);
   $("btnStop").onclick = () => { S.stop = true; $("btnStop").disabled = true; say("Останавливаю"); setBig("Останавливаю…"); };
   for (const id of ["btnVideos", "btnOldVideos"]) $(id).onclick = saveArchive;
   for (const id of ["btnDelVideos", "btnDelOldVideos"]) $(id).onclick = deleteVideos;
@@ -102,6 +103,29 @@ async function init() {
     if (!document.hidden && S.running) acquireWakeLock();
   });
   window.__mpbRec = S;
+  if (S.cfg.server) {
+    await checkpoint();          // дозагрузить то, что осталось в браузере с прошлого раза (тот же адрес)
+    renderVideos();
+    await findResumable();
+  }
+}
+
+// незавершённый сеанс этого же браузера на сервере (по строке User-Agent — она не зависит от адреса туннеля)
+async function findResumable() {
+  try {
+    const r = await fetch(abs("api/rec/sessions"), { cache: "no-store" });
+    const all = (await r.json()).sessions || [];
+    const mine = all.filter((x) => !x.finished && x.ua === navigator.userAgent)
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+    if (!mine.length) return;
+    const x = mine[0];
+    S.resumeSid = x.session_id;
+    const when = x.updated_at ? new Date(x.updated_at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
+    $("resumeText").textContent = `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, досчёт — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
+    $("resumeBox").hidden = false;
+    $("btnStart").textContent = "Начать новый сеанс";
+    $("btnStart").classList.add("alt");
+  } catch { /* нет связи — просто новый сеанс */ }
 }
 
 // ---------------------------------------------------------------- подсказки: крупный текст, сигналы, голос
@@ -580,25 +604,46 @@ async function buildArchive(by) {
   return new File([await makeZip(entries)], name, { type: "application/zip" });
 }
 
-// свой сервер (bench/server.py): каждый сеанс загружается сам, по файлам, в datasets/media/recordings/<сеанс>/
-// (то же содержимое, что в архиве); после полной загрузки сеанс удаляется из браузера
-async function uploadVideos() {
-  if (!S.cfg.server) return;
-  for (const [sid, g] of await sessionsInStore()) {
-    let ok = true;
-    const entries = [{ name: "README.txt", blob: new Blob([README], { type: "text/plain" }) }, ...(await sessionEntries(sid, g))];
-    for (let i = 0; i < entries.length && ok; i++) {
-      const e = entries[i];
-      renderVideos(`Загружаю на сервер: ${i + 1} из ${entries.length}`, true);
-      try {
-        const r = await fetch(abs(`api/video?session=${encodeURIComponent(sid)}&name=${encodeURIComponent(e.name)}`),
-          { method: "POST", headers: { "Content-Type": e.blob.type || "application/octet-stream" }, body: e.blob });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-      } catch { ok = false; }
-    }
-    if (ok) { for (const k of [...g.videos, ...g.docs]) await store.del(k); S.uploaded = (S.uploaded || 0) + 1; }
-  }
+// ---------------------------------------------------------------- свой сервер: сохранение по частям и продолжение
+// После каждой конфигурации (подходы + прогон записей) и после каждого досчёта всё, что лежит в браузере
+// (видео, результаты), загружается в datasets/media/recordings/<сеанс>/ и удаляется из браузера; туда же —
+// state.json (порядок конфигураций, что сделано). По state.json страница продолжает прерванный сеанс.
+// Загрузка идёт только в паузах (камера выключена, модель не считает) — на замеры не влияет.
+async function putServer(sid, name, blob) {
+  const r = await fetch(abs(`api/video?session=${encodeURIComponent(sid)}&name=${encodeURIComponent(name)}`),
+    { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+  if (!r.ok) throw new Error("HTTP " + r.status);
 }
+async function checkpoint(note = "") {
+  if (!S.cfg || !S.cfg.server) return false;
+  let ok = true;
+  for (const [sid, g] of await sessionsInStore()) {
+    const items = [...g.docs.map((k) => [k, `results/${k.split("/")[1]}.json`]), ...g.videos.map((k) => [k, `video/${k}`])];
+    for (let i = 0; i < items.length; i++) {
+      const [k, name] = items[i];
+      if (note) setStatus(`${note}: ${i + 1} из ${items.length}`);
+      try { const b = await store.get(k); if (b) await putServer(sid, name, b); await store.del(k); } catch { ok = false; }
+    }
+  }
+  if (S.state) {
+    S.state.updated_at = new Date().toISOString();
+    try { await putServer(S.state.session_id, "state.json", new Blob([JSON.stringify(S.state, null, 1)], { type: "application/json" })); } catch { ok = false; }
+  }
+  if (note) setStatus(ok ? "Сохранено на сервере ✓" : "Не всё сохранилось на сервере — повторю на следующем шаге");
+  return ok;
+}
+async function finalizeServer(sid) {
+  try { const r = await fetch(abs(`api/rec/finalize?session=${encodeURIComponent(sid)}`), { method: "POST" }); return r.ok; } catch { return false; }
+}
+// видео для досчёта: из браузера или (если уже на сервере) скачать обратно
+async function recordingBlob(file) {
+  const b = await store.get(file);
+  if (b) return b;
+  const r = await fetch(abs(`media/recordings/${encodeURIComponent(S.sessionId)}/video/${encodeURIComponent(file)}`));
+  if (!r.ok) throw new Error(`нет записи ${file} (HTTP ${r.status})`);
+  return r.blob();
+}
+
 // один ZIP на всё несохранённое: «Поделиться» (iPhone: «Сохранить в Файлы»; Android: «Файлы»/Диск), иначе скачивание.
 // После успешного «Поделиться» сеансы из архива удаляются из браузера; после скачивания — остаются до кнопки «Удалить».
 async function saveArchive() {
@@ -645,31 +690,56 @@ function downloadResults() {
 // ---------------------------------------------------------------- сценарий
 function extOf(mime) { return /mp4/.test(mime || "") ? "mp4" : "webm"; }
 
-async function start() {
+async function start(resumeSid) {
   if (S.running) return;
   S.running = true; S.stop = false;
   unlockAudio();
   try { localStorage.setItem("mpb.devLabel", $("devLabel").value.trim()); } catch { /* нет */ }
   $("setup").hidden = true; $("run").hidden = false; $("done").hidden = true;
   await acquireWakeLock();
-  S.sessionId = newId("rec-"); S.batchId = newId("b"); S.seed = Math.floor(Math.random() * 1e6);
+  S.batchId = newId("b");
+  let st = null;
+  if (resumeSid) {
+    try { st = await (await fetch(abs(`media/recordings/${encodeURIComponent(resumeSid)}/state.json`), { cache: "no-store" })).json(); } catch { st = null; }
+  }
   const device = { ...S.device, battery: await readBattery(), user_label: $("devLabel").value.trim() };
   const ctx = makeCtx(device);
-  const list = shuffle(configs(), S.seed);
+  let list;
+  if (st) {
+    S.sessionId = st.session_id; S.seed = st.seed;
+    list = st.configs.map((c, k) => ({ model: S.cfg.models.find((m) => m.id === c.model && m.ready) || null, backend: c.backend, k }));
+  } else {
+    S.sessionId = newId("rec-"); S.seed = Math.floor(Math.random() * 1e6);
+    list = shuffle(configs(), S.seed).map((x, k) => ({ ...x, k }));
+    st = {
+      protocol: "rec-v1", session_id: S.sessionId, seed: S.seed, created_at: new Date().toISOString(),
+      device: { label: device.user_label, ua: navigator.userAgent, platform: device.platform, platform_version: device.platform_version,
+        browser: device.browser, browser_version: device.browser_version },
+      repeats: REPEATS, short: SHORT, exercise: EX, facing: FACING,
+      configs: list.map((x) => ({ model: x.model.id, backend: x.backend })), done: {}, attempts: {}, finished: false,
+    };
+  }
+  S.state = st;
+  const reps = st.repeats || REPEATS;
   const recOk = typeof MediaRecorder !== "undefined";
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* нет */ }   // чтобы браузер не стёр записи
-  const recs = [];   // {name, file, blob-key, info, cfgIndex, repeat, base}
+  await checkpoint();   // state.json нового сеанса — сразу на сервер
   const cam = new VideoSource($("video"));
+  let firstDone = false;
   try {
-    for (let k = 0; k < list.length && !S.stop; k++) {
-      const { model, backend } = list[k];
+    for (const { model, backend, k } of list) {
+      if (S.stop) break;
+      if (st.done[k] && st.done[k].live) continue;   // уже сделано в прошлый раз
       const label = `Модель ${k + 1} из ${list.length}`;
+      if (!model) { setStatus(`${label}: ${st.configs[k].model} недоступна — пропуск`); continue; }
+      const attempt = (st.attempts[k] || 0) + 1;
+      st.attempts[k] = attempt;
       setStatus(`${label}: ${model.id} · ${backend}`); setBar(0);
       // камера и модель
       setBig("Включаю камеру…", label);
       // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
       const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
-      try { await cam.open({ kind: "camera", facing: FACING }); } finally { clearTimeout(ask); }
+      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); } finally { clearTimeout(ask); }
       $("stage").classList.remove("covered");
       setBig("Загружаю модель…", label);
       const doc0 = baseDoc(ctx, model, backend, "speed");
@@ -678,31 +748,39 @@ async function start() {
         adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "video", detInterval: DET_INTERVAL }, cam.video,
           { download: (got, total) => setBig(`Загружаю модель ${total ? Math.round(100 * got / total) + " %" : ""}`, label) });
       } catch (e) {
-        doc0.status = "failed"; doc0.error = String(e && e.message || e); doc0.params = { protocol: "rec-v1", session_id: S.sessionId, condition: "load" };
-        await send(doc0); cam.close(); continue;
+        doc0.status = "failed"; doc0.error = String(e && e.message || e);
+        doc0.params = { protocol: "rec-v1", session_id: S.sessionId, condition: "load", config_index: k, config_attempt: attempt };
+        await send(doc0); cam.close();
+        st.done[k] = { live: true, attempt, failed: "load", recordings: [], replay_all: null };
+        await checkpoint();
+        continue;
       }
       const base = { modelObj: model, backend, model: doc0.model };
-      if (k === 0) { say("Сядьте на стул вполоборота к телефону, руки скрестите на груди"); await countdown(EX.first, "Сядьте на стул", "вполоборота к телефону, руки на груди"); }
-      // живые подходы ABBA
+      if (!firstDone) {
+        firstDone = true;
+        say("Сядьте на стул вполоборота к телефону, руки скрестите на груди");
+        await countdown(EX.first, "Сядьте на стул", "вполоборота к телефону, руки на груди");
+      }
+      // живые подходы ABBA (что первое — по номеру конфигурации в сохранённом порядке)
       const A = k % 2 === 0 ? "live-rec" : "live-norec", B = A === "live-rec" ? "live-norec" : "live-rec";
       const order = [];
-      for (let r = 1; r <= REPEATS; r++) order.push(...(r % 2 ? [[A, r], [B, r]] : [[B, r], [A, r]]));
+      for (let r = 1; r <= reps; r++) order.push(...(r % 2 ? [[A, r], [B, r]] : [[B, r], [A, r]]));
       const pending = [];
       for (let j = 0; j < order.length && !S.stop; j++) {
         const [cond0, rep] = order[j];
         const cond = cond0 === "live-rec" && !recOk ? "live-norec" : cond0;   // нет MediaRecorder — только без записи
         const { doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label });
-        doc.params.config_index = k; doc.params.order_in_config = j;
+        doc.params.config_index = k; doc.params.order_in_config = j; doc.params.config_attempt = attempt;
         if (j === 0) doc.cold_start = doc0.cold_start;
         // имя файла записи — в результате подхода и всех прогонов этой записи (связь «видео ↔ результаты»)
-        const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}`;
+        const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}${attempt > 1 ? `_a${attempt}` : ""}`;
         const file = doc.params.recording ? `${name}.${extOf(doc.params.recording.mime)}` : null;
         if (file) doc.params.recording.file = file;
         await send(doc);
         if (blob && blob.size && doc.status === "ok") {
           await store.put(file, blob);
           const rec = { name, file, info: doc.params.recording, cfgIndex: k, repeat: rep, base, liveRunId: doc.run_id };
-          recs.push(rec); pending.push(rec);
+          pending.push(rec);
           S.videos.push({ name, file });
         }
         if (j < order.length - 1 && !S.stop) { say("Отдых"); await countdown(EX.rest, "Отдых", label); }
@@ -719,18 +797,30 @@ async function start() {
           try {
             await stepper.open(await store.get(rec.file));
             const d = await replay({ ctx, adapter, base, stepper, rec, mode: "stream", repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
-            d.params.config_index = k;
+            d.params.config_index = k; d.params.config_attempt = attempt;
             await send(d);
           } catch (e) {
-            const d = segDoc(ctx, base, "speed", { condition: "replay-stream", repeat: rec.repeat, config_index: k });
+            const d = segDoc(ctx, base, "speed", { condition: "replay-stream", repeat: rec.repeat, config_index: k, config_attempt: attempt });
             d.status = "failed"; d.error = String(e && e.message || e); await send(d);
           } finally { stepper.close(); }
         }
       }
       adapter.dispose();
+      // конфигурация засчитана, только если её не прервали; прерванная при продолжении повторяется целиком
+      if (!S.stop) st.done[k] = { live: true, attempt, replay_all: null,
+        recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId })) };
+      setBig("Отдыхайте", "сохраняю на сервер…");
+      await checkpoint("Сохраняю на сервер");
     }
-    // 1б: все кадры первой записи каждой конфигурации — без человека
-    const firsts = recs.filter((r) => r.repeat === 1);
+    // 1б: все кадры первой записи каждой конфигурации — без человека (включая конфигурации прошлых запусков)
+    const firsts = [];
+    for (const { model, backend, k } of list) {
+      const d = st.done[k];
+      if (!model || !d || !d.live || d.replay_all) continue;
+      const r = (d.recordings || []).find((x) => x.repeat === 1);
+      if (r) firsts.push({ name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: 1, liveRunId: r.live_run_id,
+        attempt: d.attempt, base: { modelObj: model, backend } });
+    }
     if (firsts.length && !S.stop) {
       say("Упражнения закончены. Спасибо! Телефон досчитывает, не блокируйте экран");
       $("stage").classList.add("covered");
@@ -741,25 +831,32 @@ async function start() {
         const stepper = new FileStepper($("video"));
         let adapter = null;
         try {
-          await stepper.open(await store.get(rec.file));
+          await stepper.open(await recordingBlob(rec.file));
           await stepper.seek(rec.info.offset_s);
           const doc0 = baseDoc(ctx, rec.base.modelObj, rec.base.backend, "frames");
           adapter = await setupAdapter(ctx, doc0, rec.base.modelObj, rec.base.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
           const d = await replay({ ctx, adapter, base: { ...rec.base, model: doc0.model }, stepper, rec, mode: "all", repeat: 1, liveRunId: rec.liveRunId, onProgress: setBar });
-          d.cold_start = doc0.cold_start; d.params.config_index = rec.cfgIndex;
+          d.cold_start = doc0.cold_start; d.params.config_index = rec.cfgIndex; d.params.config_attempt = rec.attempt;
           await send(d);
+          if (d.status === "ok") st.done[rec.cfgIndex].replay_all = d.run_id;
         } catch (e) {
-          const d = segDoc(ctx, rec.base, "frames", { condition: "replay-all", repeat: 1, config_index: rec.cfgIndex });
+          const d = segDoc(ctx, rec.base, "frames", { condition: "replay-all", repeat: 1, config_index: rec.cfgIndex, config_attempt: rec.attempt });
           d.status = "failed"; d.error = String(e && e.message || e); await send(d);
         } finally { if (adapter) adapter.dispose(); stepper.close(); }
+        await checkpoint("Сохраняю на сервер");
       }
     }
+    st.finished = list.every(({ model, k }) => !model || (st.done[k] && st.done[k].live &&
+      (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
   } catch (e) {
     setStatus("Ошибка: " + (e && e.message || e));
   } finally {
     cam.close();
     await sendBatch();
-    await uploadVideos();
+    if (S.cfg.server) {
+      S.uploaded = await checkpoint("Сохраняю на сервер");
+      if (st.finished) await finalizeServer(S.sessionId);
+    }
     S.running = false;
     try { if (S.wakeLock) await S.wakeLock.release(); } catch { /* нет */ }
     await finish();
@@ -774,7 +871,10 @@ async function finish() {
     (S.cfg.server || S.cfg.results_endpoint
       ? `Результатов: ${n}, отправлено автоматически: ${S.sent}${S.unsent ? `, не отправлено: ${S.unsent} — нажмите «Скачать результаты»` : ""}.`
       : `Результатов: ${n}. Автоотправка не настроена — нажмите «Скачать результаты».`);
-  if (S.uploaded) $("doneText").textContent += " Видео и результаты сеанса загружены на сервер ✓";
+  if (S.cfg.server && S.state) {
+    $("doneText").textContent += S.uploaded ? " Видео и результаты сохранены на сервере ✓" : " Часть данных не сохранилась на сервере — нажмите «Сохранить архив».";
+    if (!S.state.finished) $("doneText").textContent += " Сеанс не завершён: откройте страницу снова — можно продолжить с места остановки.";
+  }
   $("btnResults").hidden = !S.unsent;
   await renderVideos();
   if ((await sessionsInStore()).size) say("Нажмите «Сохранить архив»");

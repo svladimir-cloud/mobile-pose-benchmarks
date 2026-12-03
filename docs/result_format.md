@@ -143,7 +143,7 @@
 
 ## Протокол «запись / без записи» (`params.protocol = "rec-v1"`, страница `rec.html`, с 03.12.2026)
 
-Один подход или прогон записи — один файл. Общие поля `params`: `session_id` (один запуск страницы), `seed` (порядок конфигураций), `config_index`, `order_in_config`, `repeat`, `exercise` (`name`, `reps`, `period_s`, `still_s`), `measure_s`, `det_interval`.
+Один подход или прогон записи — один файл. Общие поля `params`: `session_id` (сеанс; при продолжении прерванного сеанса — тот же), `config_attempt` (попытка конфигурации: прерванная конфигурация при продолжении повторяется целиком, засчитывается последняя — `state.json`/`manifest.json`), `seed` (порядок конфигураций), `config_index`, `order_in_config`, `repeat`, `exercise` (`name`, `reps`, `period_s`, `still_s`), `measure_s`, `det_interval`.
 
 | `params.condition` | `mode` | `source.kind` | Что это |
 |---|---|---|---|

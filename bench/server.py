@@ -168,6 +168,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(self.config())
         if path == "/api/health":
             return self.send_json({"ok": True})
+        if path == "/api/rec/sessions":
+            return self.send_json({"sessions": rec_sessions()})
         target = self.route()
         if target is None or not target.is_file():
             return self.send_error(HTTPStatus.NOT_FOUND)
@@ -183,6 +185,12 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/video":
             return self.save_video()
+        if path == "/api/rec/finalize":
+            sid = (parse_qs(urlparse(self.path).query).get("session") or [""])[0]
+            if not re.fullmatch(r"rec-[A-Za-z0-9-]{4,60}", sid) or not (RECORDINGS / sid).is_dir():
+                return self.send_error(HTTPStatus.BAD_REQUEST, "нет такого сеанса")
+            m = build_rec_manifest(RECORDINGS / sid)
+            return self.send_json({"ok": True, "configs": len(m["configs"]), "results": m["n_results"]})
         if path != "/api/result":
             return self.send_error(HTTPStatus.NOT_FOUND)
         n = int(self.headers.get("Content-Length") or 0)
@@ -346,6 +354,91 @@ def save_result(doc: dict) -> str:
         with RUNS_LOG.open("a", encoding="utf-8") as f:
             f.write(line)
     return path.name
+
+
+REC_README = """Сеанс страницы rec.html (протокол rec-v1, docs/plan_realtime_recording.md).
+
+manifest.json — сводка: устройство, порядок конфигураций; для каждой записи — какой подход её дал и какие прогоны её
+                обрабатывали; runs[].superseded = true — прогоны прерванной попытки, которую потом повторили (не учитывать).
+state.json    — состояние сеанса для продолжения (что сделано).
+results/      — все результаты сеанса (формат docs/result_format.md).
+video/        — записи подходов «камера с записью».
+
+Связь: results/*.json -> params.recording.file = имя файла в video/; params.recording.offset_s и duration_s — где в ролике
+замеряемый отрезок упражнения; frames[].media_time_s — секунды от начала этого отрезка.
+"""
+
+
+def rec_sessions() -> list[dict]:
+    """Сеансы rec.html на сервере (по state.json) — для продолжения прерванного сеанса."""
+    out = []
+    if not RECORDINGS.exists():
+        return out
+    for st_path in sorted(RECORDINGS.glob("rec-*/state.json")):
+        try:
+            st = json.loads(st_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        done = st.get("done") or {}
+        need_all = [k for k, d in done.items() if any(r.get("repeat") == 1 for r in d.get("recordings") or [])]
+        out.append({
+            "session_id": st.get("session_id"), "label": (st.get("device") or {}).get("label"),
+            "ua": (st.get("device") or {}).get("ua"), "created_at": st.get("created_at"), "updated_at": st.get("updated_at"),
+            "finished": bool(st.get("finished")), "n_configs": len(st.get("configs") or []),
+            "n_live": sum(1 for d in done.values() if d.get("live")),
+            "n_need_all": len(need_all), "n_all": sum(1 for k in need_all if done[k].get("replay_all")),
+        })
+    return out
+
+
+def build_rec_manifest(folder: Path) -> dict:
+    """manifest.json + README.txt сеанса по state.json и results/*.json (так же, как в архиве со страницы)."""
+    st_path = folder / "state.json"
+    st = json.loads(st_path.read_text(encoding="utf-8")) if st_path.exists() else {}
+    docs = []
+    for p in sorted((folder / "results").glob("*.json")):
+        try:
+            docs.append(json.loads(p.read_text(encoding="utf-8")))
+        except Exception:  # noqa: BLE001
+            continue
+    docs.sort(key=lambda d: str(d.get("created_at")))
+    videos = sorted(p.name for p in (folder / "video").glob("*") if p.suffix in (".mp4", ".webm"))
+    accepted = {str(k): (v or {}).get("attempt") for k, v in (st.get("done") or {}).items()}
+    cfgs: dict[int, dict] = {}
+    for d in docs:
+        prm = d.get("params") or {}
+        k = prm.get("config_index")
+        if k is None:
+            continue
+        mdl = d.get("model") or {}
+        c = cfgs.setdefault(k, {"config_index": k, "model": mdl.get("id"), "backend": mdl.get("backend_actual") or mdl.get("backend_requested"),
+                                "accepted_attempt": accepted.get(str(k)), "runs": [], "recordings": {}})
+        att = prm.get("config_attempt")
+        sup = accepted.get(str(k)) is not None and att is not None and att != accepted.get(str(k))
+        rec = prm.get("recording") or None
+        c["runs"].append({"run_id": d.get("run_id"), "file": f"results/{d.get('run_id')}.json", "condition": prm.get("condition"),
+                          "repeat": prm.get("repeat"), "order_in_config": prm.get("order_in_config"), "attempt": att,
+                          "superseded": sup, "status": d.get("status"), "recording": (rec or {}).get("file")})
+        if rec and rec.get("file"):
+            r = c["recordings"].setdefault(rec["file"], {
+                "file": f"video/{rec['file']}", "in_folder": rec["file"] in videos, "repeat": prm.get("repeat"), "attempt": att,
+                "superseded": sup, "offset_s": rec.get("offset_s"), "duration_s": rec.get("duration_s"), "bytes": rec.get("bytes"),
+                "mime": rec.get("mime"), "recorded_by": None, "processed_by": []})
+            if prm.get("condition") == "live-rec":
+                r["recorded_by"] = d.get("run_id")
+            else:
+                r["processed_by"].append({"run_id": d.get("run_id"), "condition": prm.get("condition")})
+    d0 = docs[0] if docs else {}
+    man = {
+        "protocol": "rec-v1", "session_id": st.get("session_id") or folder.name, "created_at": st.get("created_at"),
+        "updated_at": st.get("updated_at"), "finished": bool(st.get("finished")), "env": d0.get("env"),
+        "device": st.get("device"), "seed": st.get("seed"), "repeats": st.get("repeats"), "exercise": st.get("exercise"),
+        "order": st.get("configs"), "n_results": len(docs), "n_videos": len(videos),
+        "configs": [{**c, "recordings": list(c["recordings"].values())} for _, c in sorted(cfgs.items())],
+    }
+    (folder / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "README.txt").write_text(REC_README, encoding="utf-8")
+    return man
 
 
 def print_qr(url: str) -> None:

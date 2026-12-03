@@ -629,23 +629,31 @@ async function putServer(sid, name, blob) {
     { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
   if (!r.ok) throw new Error("HTTP " + r.status);
 }
+// note — показывать ход и итог (крупная подпись и строка состояния); итог держится 2 с, чтобы его было видно
 async function checkpoint(note = "") {
   if (!S.cfg || !S.cfg.server) return false;
-  let ok = true;
-  for (const [sid, g] of await sessionsInStore()) {
+  const by = await sessionsInStore();
+  const total = [...by.values()].reduce((n, g) => n + g.docs.length + g.videos.length, 0) + (S.state ? 1 : 0);
+  let done = 0, failed = 0;
+  const show = () => { if (note) { const t = `${note}: ${done} из ${total}…`; setStatus(t); $("bigSub").textContent = t; } };
+  show();
+  for (const [sid, g] of by) {
     const items = [...g.docs.map((k) => [k, `results/${k.split("/")[1]}.json`]), ...g.videos.map((k) => [k, `video/${k}`])];
-    for (let i = 0; i < items.length; i++) {
-      const [k, name] = items[i];
-      if (note) setStatus(`${note}: ${i + 1} из ${items.length}`);
-      try { const b = await store.get(k); if (b) await putServer(sid, name, b); await store.del(k); } catch { ok = false; }
+    for (const [k, name] of items) {
+      try { const b = await store.get(k); if (b) await putServer(sid, name, b); await store.del(k); done++; } catch { failed++; }
+      show();
     }
   }
   if (S.state) {
     S.state.updated_at = new Date().toISOString();
-    try { await putServer(S.state.session_id, "state.json", new Blob([JSON.stringify(S.state, null, 1)], { type: "application/json" })); } catch { ok = false; }
+    try { await putServer(S.state.session_id, "state.json", new Blob([JSON.stringify(S.state, null, 1)], { type: "application/json" })); done++; } catch { failed++; }
   }
-  if (note) setStatus(ok ? "Сохранено на сервере ✓" : "Не всё сохранилось на сервере — повторю на следующем шаге");
-  return ok;
+  if (note) {
+    const t = failed ? `Не сохранилось файлов: ${failed} из ${total} — повторю на следующем шаге` : `Сохранено на сервере ✓ (${total} из ${total})`;
+    setStatus(t); $("bigSub").textContent = t;
+    await sleep(2000);
+  }
+  return !failed;
 }
 async function finalizeServer(sid) {
   try { const r = await fetch(abs(`api/rec/finalize?session=${encodeURIComponent(sid)}`), { method: "POST" }); return r.ok; } catch { return false; }
@@ -824,7 +832,7 @@ async function start(resumeSid) {
       // конфигурация засчитана, только если её не прервали; прерванная при продолжении повторяется целиком
       if (!S.stop) st.done[k] = { live: true, attempt, replay_all: null,
         recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId })) };
-      setBig("Отдыхайте", "сохраняю на сервер…");
+      setBig("Отдыхайте", "");
       await checkpoint("Сохраняю на сервер");
     }
     // 1б: все кадры первой записи каждой конфигурации — без человека (включая конфигурации прошлых запусков)

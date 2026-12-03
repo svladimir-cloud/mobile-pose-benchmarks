@@ -338,7 +338,10 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
   const start = now();
   setBig("Сидите", label);
   for (let k = 1; k <= EX.reps; k++) {
-    timers.push(setTimeout(() => { beep(990, 180); setBig(`Встать ${k} / ${EX.reps}`, label); }, (EX.still + (k - 1) * EX.period) * 1000));
+    // одно повторение = период EX.period: первая половина — встать (высокий тон), вторая — сесть (низкий тон)
+    const t = (EX.still + (k - 1) * EX.period) * 1000;
+    timers.push(setTimeout(() => { beep(990, 180); setBig(`Встать ${k} / ${EX.reps}`, label); }, t));
+    timers.push(setTimeout(() => { beep(520, 140); setBig(`Сесть ${k} / ${EX.reps}`, label); }, t + EX.period * 500));
   }
   timers.push(setTimeout(() => setBig("Сидите", label), (EX.still + EX.reps * EX.period) * 1000));
   const lat = [], e2e = [], frames = [], events = eventTracker();

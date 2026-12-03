@@ -124,7 +124,8 @@ class RtmPose:
 
     def __call__(self, bgr, image_mode=False):
         box = None
-        if image_mode or self.frame % self.det_interval == 0 or self.last_box is None:
+        self.det_ran = bool(image_mode or self.frame % self.det_interval == 0 or self.last_box is None)
+        if self.det_ran:
             d = self.det(bgr)
             box = d[0] if d else None
         else:
@@ -290,13 +291,21 @@ def main() -> None:
         meta = json.loads(fpath.read_text(encoding="utf-8"))
         files = meta["files"][: a.limit or None]
         frames = []
+        prev_found = None
         for i, f in enumerate(files):
             bgr = cv2.imread(str(fpath.parent / f))
             t0 = time.perf_counter()
             kps, _ = est(bgr)
             lat.append((time.perf_counter() - t0) * 1000)
+            # покадровые события — как в bench/web/js/runner.js (docs/result_format.md)
+            found = kps is not None
+            det = getattr(est, "det_ran", None)
             frames.append({"i": i, "media_time_s": round(i / meta["fps"], 4), "t_ms": None,
-                           "infer_ms": round(lat[-1], 2), "kps": rk(kps)})
+                           "infer_ms": round(lat[-1], 2),
+                           "det_ran": det, "track_lost": (est.last_box is None) if det is not None else None,
+                           "lost": prev_found is True and not found, "reacq": prev_found is False and found,
+                           "kps": rk(kps)})
+            prev_found = found
         doc["frames"] = frames
         doc["source"] = {"kind": "frames", "name": fpath.parent.name, "width": meta["width"], "height": meta["height"],
                          "fps": meta["fps"], "facing": None}

@@ -96,6 +96,45 @@ function drawSkeleton(canvas, src, kps, thr = 0.3) {
 
 const roundKps = (kps) => (kps ? kps.map((p) => [round(p[0], 1), round(p[1], 1), round(p[2], 3)]) : null);
 
+// Покадровые события трекинга (docs/result_format.md):
+//   det_ran    — на кадре запускался детектор человека (RTMPose — точно; модели, которые этого не сообщают, — null);
+//   track_lost — после кадра трекинг сброшен, на следующем кадре детектор запустится вне плана (RTMPose; иначе null);
+//   lost       — первый кадр без человека после кадра с человеком;
+//   reacq      — первый кадр с человеком после потери.
+// Счётчики ведутся всегда (и для камеры без сохранения точек): это не биометрические данные.
+function eventTracker() {
+  let prevFound = null;
+  const c = { frames: 0, no_person: 0, lost: 0, reacq: 0, det_ran: 0, det_known: 0, track_lost: 0 };
+  const latDet = [], latNoDet = [];
+  return {
+    step(r, latMs) {
+      const found = !!(r && r.kps);
+      const det = r && typeof r.det_ran === "boolean" ? r.det_ran : null;
+      const tl = r && typeof r.track_lost === "boolean" ? r.track_lost : null;
+      const lost = prevFound === true && !found, reacq = prevFound === false && found;
+      prevFound = found;
+      c.frames++;
+      if (!found) c.no_person++;
+      if (lost) c.lost++;
+      if (reacq) c.reacq++;
+      if (tl) c.track_lost++;
+      if (det !== null) { c.det_known++; if (det) { c.det_ran++; latDet.push(latMs); } else latNoDet.push(latMs); }
+      return { det_ran: det, track_lost: tl, lost, reacq };
+    },
+    summary() {
+      const known = c.det_known > 0;
+      const sd = summarize(latDet), sn = summarize(latNoDet);
+      return {
+        frames: c.frames, no_person_frames: c.no_person, lost: c.lost, reacq: c.reacq,
+        det_ran: known ? c.det_ran : null, det_ran_pct: known ? round((100 * c.det_ran) / c.det_known, 1) : null,
+        track_lost: known ? c.track_lost : null,
+        latency_det_ms: known ? { p50: sd.p50, p95: sd.p95, n: sd.n } : null,
+        latency_nodet_ms: known ? { p50: sn.p50, p95: sn.p95, n: sn.n } : null,
+      };
+    },
+  };
+}
+
 // ---------------------------------------------------------------- общий каркас результата
 function baseDoc(ctx, model, backend, mode) {
   return {
@@ -166,6 +205,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
     const store = params.store_frames && (source.kind !== "camera" || params.store_camera_points === true);
     const frames = [];
     const lat = [], e2e = [];
+    const events = eventTracker();
     let heap = heapMb() || 0;
     // прогрев
     ui.phase("прогрев");
@@ -204,8 +244,9 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
       const t2 = now();
       processed++; drawn++;
       lat.push(t1 - t0);
+      const ev = events.step(r, t1 - t0);
       if (f.frameTs && f.frameTs <= t2) e2e.push(t2 - f.frameTs);
-      if (store) frames.push({ i: processed - 1, media_time_s: round(f.mediaTime, 4), t_ms: round(t0 - start, 1), infer_ms: round(t1 - t0, 2), kps: roundKps(r.kps) });
+      if (store) frames.push({ i: processed - 1, media_time_s: round(f.mediaTime, 4), t_ms: round(t0 - start, 1), infer_ms: round(t1 - t0, 2), ...ev, kps: roundKps(r.kps) });
       mLat.push(t1 - t0); mFrames++;
       if (params.interval_s) {
         ivLat.push(t1 - t0); ivFrames++;
@@ -240,6 +281,7 @@ export async function runRealtime(ctx, model, backend, source, params, mode, ui)
       model_fps: round(processed / dur, 2), e2e_fps: round(drawn / dur, 2),
       frames_presented: presented, frames_processed: processed,
       dropped_frames_pct: presented ? round(100 * Math.max(0, 1 - processed / presented), 1) : null,
+      events: events.summary(),
     };
     if (mode === "long") {
       doc.timing.per_minute = minutes;
@@ -291,6 +333,7 @@ export async function runFrames(ctx, model, backend, set, params, ui) {
     adapter = await setupAdapter(ctx, doc, model, backend, { mode: "video", detInterval: params.det_interval }, first, ui);
     adapter.reset();
     const frames = [], lat = [];
+    const events = eventTracker();
     for (let i = 0; i < files.length; i++) {
       const im = i === 0 ? first : await next;
       if (i + 1 < files.length) next = loadImage(base + files[i + 1]);
@@ -299,11 +342,12 @@ export async function runFrames(ctx, model, backend, set, params, ui) {
       const r = await withTimeout(adapter.estimate(im, ts), FRAME_TIMEOUT_MS, "кадр");
       const dt = now() - t0;
       lat.push(dt);
-      frames.push({ i, media_time_s: round(i / meta.fps, 4), t_ms: null, infer_ms: round(dt, 2), kps: roundKps(r.kps) });
+      const ev = events.step(r, dt);
+      frames.push({ i, media_time_s: round(i / meta.fps, 4), t_ms: null, infer_ms: round(dt, 2), ...ev, kps: roundKps(r.kps) });
       if (i % 10 === 0) { drawSkeleton(ui.overlay, im, r.kps); ui.progress({ processed: i + 1, total: files.length, lat: dt }); }
     }
     const ls = summarize(lat);
-    doc.timing = { n_warmup: 0, n_measure: frames.length, latency_ms: { mean: ls.mean, p50: ls.p50, p95: ls.p95, p99: ls.p99 } };
+    doc.timing = { n_warmup: 0, n_measure: frames.length, latency_ms: { mean: ls.mean, p50: ls.p50, p95: ls.p95, p99: ls.p99 }, events: events.summary() };
     doc.frames = frames;
   } catch (e) {
     doc.status = "failed"; doc.error = String(e && e.message ? e.message : e);

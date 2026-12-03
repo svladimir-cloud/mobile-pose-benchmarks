@@ -288,18 +288,21 @@ async function createRtmPose(model, backend, opts, loader, all) {
   return {
     initMs,
     meta: { ...ortMeta(backend), detector: det.id, det_interval: N },
+    // det_ran — на этом кадре запускался детектор; track_lost — рамка по точкам не построена
+    // (средний score < 0,3 или человек не найден), поэтому на следующем кадре детектор запустится вне плана
     async estimate(src) {
-      let box = null, detScore = null;
+      let box = null, detScore = null, detRan = false;
       if (N <= 1 || frame % N === 0 || !lastBox) {
+        detRan = true;
         const d = await detector.detect(src);
         if (d) { box = d.box; detScore = d.score; }
       } else box = lastBox;
       frame++;
-      if (!box) { lastBox = null; return { kps: null, box: null, score: 0 }; }
+      if (!box) { lastBox = null; return { kps: null, box: null, score: 0, det_ran: detRan, track_lost: true }; }
       const kps = await pose(src, box);
       const sc = meanScore(kps);
       lastBox = sc >= 0.3 ? poseToBox(kps) : null;   // потеря — детектор на следующем кадре
-      return { kps, box, score: sc, det_score: detScore };
+      return { kps, box, score: sc, det_score: detScore, det_ran: detRan, track_lost: !lastBox };
     },
     reset() { frame = 0; lastBox = null; },
     dispose() { try { sess.release(); detector.sess.release(); } catch { /* нет */ } },

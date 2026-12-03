@@ -159,3 +159,5 @@
 | 2026-12-01T13:45:09 | 20261201-134509-npcv | yolo26n-pose | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-134509_cloud-headless_yolo26n-pose_wasm_images.json | ok |
 | 2026-12-01T13:52:19 | 20261201-135219-jvft | yolo11n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-135219_cloud-headless_yolo11n-pose-320_wasm_images.json | ok |
 | 2026-12-01T13:55:46 | 20261201-135546-fkro | yolo26n-pose-320 | wasm | desktop-headless / cloud-headless | images coco-single | 921 | results/raw/20261201-135546_cloud-headless_yolo26n-pose-320_wasm_images.json | ok |
+| 2026-12-03T08:07:09 | 20261203-080709-xx3p | blazepose-lite | cpu | desktop-headless / cloud-headless | speed exercise-mix | 150 | results/raw/20261203-080709_cloud-headless_blazepose-lite_cpu_speed.json | ok |
+| 2026-12-03T08:07:17 | 20261203-080717-lxkv | rtmpose-t | wasm | desktop-headless / cloud-headless | speed exercise-mix | 150 | results/raw/20261203-080717_cloud-headless_rtmpose-t_wasm_speed.json | ok |

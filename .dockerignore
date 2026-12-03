@@ -1,0 +1,10 @@
+.git
+node_modules
+bench/web/vendor
+datasets
+results
+logs
+_site
+.venv
+**/__pycache__
+deploy/data

@@ -557,37 +557,46 @@ function manifestOf(sid, docs, videos) {
   };
 }
 
+// файлы одного сеанса: manifest.json, results/<run_id>.json, video/<имя>
+async function sessionEntries(sid, g) {
+  const docs = [];
+  for (const k of g.docs) { const b = await store.get(k); if (b) { try { docs.push(JSON.parse(await b.text())); } catch { /* битый */ } } }
+  docs.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const out = [{ name: "manifest.json", blob: new Blob([JSON.stringify(manifestOf(sid, docs, g.videos), null, 1)], { type: "application/json" }) }];
+  for (const d of docs) out.push({ name: `results/${d.run_id}.json`, blob: new Blob([JSON.stringify(d)], { type: "application/json" }) });
+  for (const k of g.videos) { const b = await store.get(k); if (b) out.push({ name: `video/${k}`, blob: b }); }
+  return out;
+}
+
 async function buildArchive(by) {
   const entries = [{ name: "README.txt", blob: new Blob([README], { type: "text/plain" }) }];
   const label = (S.device && S.device.user_label) || ($("devLabel").value || "").trim() || "phone";
   for (const [sid, g] of by) {
-    const docs = [];
-    for (const k of g.docs) { const b = await store.get(k); if (b) { try { docs.push(JSON.parse(await b.text())); } catch { /* битый */ } } }
-    docs.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     const pre = by.size > 1 ? `${sid}/` : "";
-    entries.push({ name: `${pre}manifest.json`, blob: new Blob([JSON.stringify(manifestOf(sid, docs, g.videos), null, 1)], { type: "application/json" }) });
-    for (const d of docs) entries.push({ name: `${pre}results/${d.run_id}.json`, blob: new Blob([JSON.stringify(d)], { type: "application/json" }) });
-    for (const k of g.videos) { const b = await store.get(k); if (b) entries.push({ name: `${pre}video/${k}`, blob: b }); }
+    for (const e of await sessionEntries(sid, g)) entries.push({ name: pre + e.name, blob: e.blob });
   }
   const first = [...by.keys()][0] || "rec";
   const name = `${first}_${label.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 30)}${by.size > 1 ? `_+${by.size - 1}` : ""}.zip`;
   return new File([await makeZip(entries)], name, { type: "application/zip" });
 }
 
-// свой сервер (bench/server.py): видео загружаются сами; после этого записи сеанса удаляются из браузера
-// (результаты уже на сервере через /api/result)
+// свой сервер (bench/server.py): каждый сеанс загружается сам, по файлам, в datasets/media/recordings/<сеанс>/
+// (то же содержимое, что в архиве); после полной загрузки сеанс удаляется из браузера
 async function uploadVideos() {
   if (!S.cfg.server) return;
   for (const [sid, g] of await sessionsInStore()) {
     let ok = true;
-    for (const k of g.videos) {
+    const entries = [{ name: "README.txt", blob: new Blob([README], { type: "text/plain" }) }, ...(await sessionEntries(sid, g))];
+    for (let i = 0; i < entries.length && ok; i++) {
+      const e = entries[i];
+      renderVideos(`Загружаю на сервер: ${i + 1} из ${entries.length}`, true);
       try {
-        const blob = await store.get(k);
-        const r = await fetch(abs("api/video?name=" + encodeURIComponent(k)), { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+        const r = await fetch(abs(`api/video?session=${encodeURIComponent(sid)}&name=${encodeURIComponent(e.name)}`),
+          { method: "POST", headers: { "Content-Type": e.blob.type || "application/octet-stream" }, body: e.blob });
         if (!r.ok) throw new Error("HTTP " + r.status);
       } catch { ok = false; }
     }
-    if (ok && sid === S.sessionId && !S.unsent) for (const k of [...g.videos, ...g.docs]) await store.del(k);
+    if (ok) { for (const k of [...g.videos, ...g.docs]) await store.del(k); S.uploaded = (S.uploaded || 0) + 1; }
   }
 }
 // один ZIP на всё несохранённое: «Поделиться» (iPhone: «Сохранить в Файлы»; Android: «Файлы»/Диск), иначе скачивание.
@@ -615,9 +624,10 @@ async function deleteVideos() {
   renderVideos();
 }
 // блок «Архив» (на экране запуска и на итоговом): виден, пока в браузере есть несохранённые сеансы
-async function renderVideos(note = "") {
+async function renderVideos(note = "", force = false) {
   const by = await sessionsInStore();
   for (const id of ["videosBox", "oldVideosBox"]) $(id).hidden = true;
+  if (force) { $("status").textContent = note; return; }
   const box = S.running ? null : $("done").hidden ? "oldVideos" : "videos";
   if (!box) return;
   $(box + "Box").hidden = !by.size && !note;
@@ -764,6 +774,7 @@ async function finish() {
     (S.cfg.server || S.cfg.results_endpoint
       ? `Результатов: ${n}, отправлено автоматически: ${S.sent}${S.unsent ? `, не отправлено: ${S.unsent} — нажмите «Скачать результаты»` : ""}.`
       : `Результатов: ${n}. Автоотправка не настроена — нажмите «Скачать результаты».`);
+  if (S.uploaded) $("doneText").textContent += " Видео и результаты сеанса загружены на сервер ✓";
   $("btnResults").hidden = !S.unsent;
   await renderVideos();
   if ((await sessionsInStore()).size) say("Нажмите «Сохранить архив»");

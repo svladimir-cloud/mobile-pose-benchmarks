@@ -197,16 +197,26 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_json({"ok": True, "file": name})
 
     def save_video(self):
-        """Запись упражнения со страницы rec.html -> datasets/media/recordings/<имя> (не в git)."""
-        name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.(mp4|webm)", name):
-            return self.send_error(HTTPStatus.BAD_REQUEST, "имя файла: [A-Za-z0-9._-]+.mp4|webm")
+        """Файл сеанса со страницы rec.html -> datasets/media/recordings/<сеанс>/<имя> (не в git).
+
+        Сеанс: ?session=rec-… ; имя: manifest.json, README.txt, video/<файл>.mp4|webm, results/<run_id>.json.
+        Без session — старый вид (одно видео в корень recordings/). Каждый файл — отдельный запрос
+        (у туннеля Cloudflare лимит 100 МБ на запрос, архив сеанса больше).
+        """
+        q = parse_qs(urlparse(self.path).query)
+        name = (q.get("name") or [""])[0]
+        session = (q.get("session") or [""])[0]
+        if session and not re.fullmatch(r"rec-[A-Za-z0-9-]{4,60}", session):
+            return self.send_error(HTTPStatus.BAD_REQUEST, "session: rec-…")
+        if not re.fullmatch(r"(?:(?:video|results)/)?[A-Za-z0-9._-]{1,120}\.(mp4|webm|json|txt)", name) or ".." in name:
+            return self.send_error(HTTPStatus.BAD_REQUEST, "имя: [video/|results/]<имя>.mp4|webm|json|txt")
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0 or n > MAX_VIDEO:
             return self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        RECORDINGS.mkdir(parents=True, exist_ok=True)
-        target = RECORDINGS / name
-        with open(target, "wb") as f:
+        target = (RECORDINGS / session / name) if session else (RECORDINGS / name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".part")
+        with open(tmp, "wb") as f:
             left = n
             while left > 0:
                 chunk = self.rfile.read(min(left, 1 << 20))
@@ -214,6 +224,10 @@ class Handler(SimpleHTTPRequestHandler):
                     break
                 f.write(chunk)
                 left -= len(chunk)
+        if left:
+            tmp.unlink(missing_ok=True)
+            return self.send_error(HTTPStatus.BAD_REQUEST, "файл передан не полностью")
+        tmp.replace(target)
         self.send_json({"ok": True, "file": str(target.relative_to(ROOT))})
 
     # ---------- ответы ----------
@@ -360,7 +374,7 @@ def main() -> None:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(crt, key)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    print(f"\nСтенд замеров: {scheme}://localhost:{a.port}/")
+    print(f"\nСтенд замеров: {scheme}://localhost:{a.port}/   (протокол «запись / без записи»: /rec.html)")
     for ip in ips:
         url = f"{scheme}://{ip}:{a.port}/"
         print(f"  с телефона (та же Wi-Fi сеть): {url}")

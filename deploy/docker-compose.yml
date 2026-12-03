@@ -1,0 +1,44 @@
+# Стенд замеров + HTTPS. Запуск из папки deploy/:
+#   docker compose --profile tunnel up -d --build   — стенд + туннель Cloudflare (адрес https://….trycloudflare.com, без домена)
+#   docker compose logs tunnel | grep trycloudflare   — узнать адрес
+#   DOMAIN=bench.example.ru docker compose --profile domain up -d --build   — свой домен (VPS, сертификат Let's Encrypt)
+# Результаты, журнал и записи сеансов — в папках репозитория на хосте (../results, ../logs, ../datasets/media/recordings).
+services:
+  bench:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        MODELS: ${MODELS:-fetch}   # MODELS=local — взять готовые веса из models/cache
+    image: mpb-bench
+    restart: unless-stopped
+    volumes:
+      - ../results/raw:/app/results/raw
+      - ../logs:/app/logs
+      - ../datasets/media/recordings:/app/datasets/media/recordings
+    ports:
+      - "127.0.0.1:8080:8080"   # с самого хоста: http://localhost:8080/
+
+  # быстрый туннель Cloudflare: HTTPS без домена и без открытых портов; адрес меняется при каждом перезапуске
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://bench:8080
+    depends_on: [bench]
+    profiles: ["tunnel"]
+
+  # свой домен: Caddy получает сертификат сам (порты 80 и 443 должны быть открыты, DNS домена -> этот сервер)
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    profiles: ["domain"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [bench]
+
+volumes:
+  caddy_data:

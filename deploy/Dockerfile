@@ -1,0 +1,44 @@
+# Стенд замеров (bench/server.py) в контейнере. Сборка из корня репозитория:
+#   docker build -f deploy/Dockerfile -t mpb-bench .
+# Этапы: рантаймы браузера из npm -> веса моделей (как в сборке GitHub Pages, с экспортом YOLO в ONNX) -> итоговый образ.
+
+# --- 1. рантаймы браузера (MediaPipe, TF.js, ONNX Runtime Web) -> bench/web/vendor
+FROM node:22-slim AS vendor
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tools/vendor.mjs tools/vendor.mjs
+COPY bench/web bench/web
+RUN node tools/vendor.mjs
+
+# --- 2. веса браузерных моделей и детектора -> models/cache (torch и ultralytics только на этом этапе)
+#   MODELS=fetch (по умолчанию) — скачать и экспортировать YOLO, как сборка GitHub Pages (~10 мин, ~2 ГБ временно);
+#   MODELS=local — взять готовую папку models/cache из репозитория (например, скопированную с ПК).
+FROM python:3.12-slim AS models
+ARG MODELS=fetch
+WORKDIR /src
+COPY models models
+RUN if [ "$MODELS" = "fetch" ]; then \
+      (pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+        || pip install --no-cache-dir torch torchvision) \
+      && pip install --no-cache-dir ultralytics==8.4.220 onnx onnxslim \
+      && python models/fetch_models.py --skip-reference; \
+    else \
+      test -d models/cache && ls models/cache; \
+    fi \
+ && rm -rf models/cache/ref-* models/cache/*/*.pt
+
+# --- 3. итоговый образ: только сервер стенда (стандартная библиотека Python), страница, рантаймы, веса
+FROM python:3.12-slim
+WORKDIR /app
+COPY bench bench
+COPY models/sources.json models/manifest.json models/
+COPY tools tools
+COPY --from=vendor /src/bench/web/vendor bench/web/vendor
+COPY --from=models /src/models/cache models/cache
+# тестовый ролик основного теста
+RUN mkdir -p datasets/media results/raw logs && cp bench/media/*.mp4 datasets/media/
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8080
+# HTTPS даёт туннель или Caddy (docker-compose.yml); сам сервер — HTTP внутри сети контейнеров
+CMD ["python", "bench/server.py", "--http", "--host", "0.0.0.0", "--port", "8080"]

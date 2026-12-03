@@ -21,3 +21,6 @@ mpb-relay.zip
 
 # прогоны лёгких моделей по прореженным кадрам (f_min v2): сотни МБ, итог — data/reps_*.csv
 results/raw/decimated/
+
+# локальные настройки docker compose (например, BENCH_PORT)
+deploy/.env

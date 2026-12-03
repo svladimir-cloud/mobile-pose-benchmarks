@@ -47,6 +47,11 @@
     <label for="devLabel">Телефон</label><input id="devLabel" placeholder="например, iPhone 16">
     <p class="muted" id="plan">…</p>
     <button class="big" id="btnStart">Начать</button>
+    <div id="oldVideosBox" hidden>
+      <p class="muted" id="oldVideosText"></p>
+      <button class="big alt" id="btnOldVideos">Сохранить видео прошлого запуска</button>
+      <button class="stop" id="btnDelOldVideos">Удалить записи из браузера</button>
+    </div>
   </section>
 
   <section class="card" id="run" hidden>
@@ -66,6 +71,7 @@
     <div id="videosBox" hidden>
       <p class="muted" id="videosText"></p>
       <button class="big" id="btnVideos">Сохранить видео</button>
+      <button class="stop" id="btnDelVideos">Удалить записи из браузера</button>
     </div>
   </section>
 </main>

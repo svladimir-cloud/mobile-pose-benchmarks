@@ -93,7 +93,9 @@ async function init() {
   if (!recOk) $("plan").textContent += " · запись видео в этом браузере недоступна — будут только подходы без записи";
   $("btnStart").onclick = start;
   $("btnStop").onclick = () => { S.stop = true; $("btnStop").disabled = true; say("Останавливаю"); setBig("Останавливаю…"); };
-  $("btnVideos").onclick = saveVideos;
+  for (const id of ["btnVideos", "btnOldVideos"]) $(id).onclick = saveVideos;
+  for (const id of ["btnDelVideos", "btnDelOldVideos"]) $(id).onclick = deleteVideos;
+  renderVideos();
   $("btnResults").onclick = downloadResults;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && S.running) S.hidden = true;
@@ -175,7 +177,9 @@ class Recorder {
   }
 }
 
-// хранение записей вне памяти страницы (IndexedDB); если недоступно — в памяти
+// Записи хранятся в хранилище сайта (IndexedDB) до тех пор, пока не сохранены в файлы телефона («Поделиться» →
+// «Сохранить видео»/«Файлы») или не загружены на свой сервер. Переживают перезагрузку страницы и новый запуск:
+// несохранённые записи страница предлагает сохранить при открытии. Если IndexedDB недоступна — только в памяти.
 const store = {
   mem: new Map(), db: null,
   async open() {
@@ -199,7 +203,8 @@ const store = {
   },
   async put(k, blob) { if (!(await this.tx("readwrite", (s) => s.put(blob, k)))) this.mem.set(k, blob); },
   async get(k) { return this.mem.get(k) || (await this.tx("readonly", (s) => s.get(k))); },
-  async clear() { this.mem.clear(); await this.tx("readwrite", (s) => s.clear()); },
+  async del(k) { this.mem.delete(k); await this.tx("readwrite", (s) => s.delete(k)); },
+  async keys() { return [...new Set([...this.mem.keys(), ...((await this.tx("readonly", (s) => s.getAllKeys())) || [])])].sort(); },
 };
 
 // ---------------------------------------------------------------- проигрывание записи по кадрам
@@ -457,25 +462,51 @@ async function sendBatch() {
       body: JSON.stringify({ kind: "batch", test: "запись/без записи (rec-v1)", stopped: S.stop, docs: slim }) });
   } catch { /* нет связи */ }
 }
+// свой сервер (bench/server.py): записи загружаются сами и после этого удаляются из хранилища сайта
 async function uploadVideos() {
-  if (!S.cfg.server) return false;
-  let ok = true;
-  for (const v of S.videos) {
+  if (!S.cfg.server) return;
+  for (const k of await store.keys()) {
     try {
-      const blob = await store.get(v.name);
-      const r = await fetch(abs("api/video?name=" + encodeURIComponent(v.file)), { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+      const blob = await store.get(k);
+      const r = await fetch(abs("api/video?name=" + encodeURIComponent(k)), { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      v.uploaded = true;
-    } catch { ok = false; }
+      await store.del(k);
+    } catch { /* останется в хранилище, будет предложено сохранить */ }
   }
-  return ok;
 }
+// сохранить в файлы телефона: меню «Поделиться» (iPhone: «Сохранить N видео» -> Фото; Android: «Файлы»/Диск),
+// иначе — скачивание. Из хранилища сайта удаляются только после успешного «Поделиться».
 async function saveVideos() {
-  const files = [];
-  for (const v of S.videos) { const b = await store.get(v.name); if (b) files.push(new File([b], v.file, { type: b.type })); }
-  if (!files.length) return;
-  if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files, title: "Записи упражнения" }); return; } catch { /* отмена — скачать */ } }
-  for (const f of files) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); await sleep(500); }
+  const keys = await store.keys(), files = [];
+  for (const k of keys) { const b = await store.get(k); if (b) files.push(new File([b], k, { type: b.type })); }
+  if (!files.length) return renderVideos();
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files, title: "Записи упражнения" });
+      for (const k of keys) await store.del(k);
+      return renderVideos("Видео сохранены ✓");
+    } catch { /* отмена — скачать */ }
+  }
+  for (const f of files) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); await sleep(700); }
+  renderVideos("Видео скачаны в «Загрузки». Проверьте, что файлы там, затем можно удалить их из браузера.");
+}
+async function deleteVideos() {
+  if (!confirm("Удалить записи из памяти браузера? Сохранённые в файлы телефона копии останутся.")) return;
+  for (const k of await store.keys()) await store.del(k);
+  renderVideos();
+}
+// блок «Записи» (на экране запуска и на итоговом): виден, пока в хранилище сайта есть несохранённые записи
+async function renderVideos(note = "") {
+  const keys = await store.keys();
+  for (const id of ["videosBox", "oldVideosBox"]) $(id).hidden = true;
+  const box = S.running ? null : $("done").hidden ? "oldVideos" : "videos";
+  if (!box) return;
+  $(box + "Box").hidden = !keys.length && !note;
+  let mb = 0;
+  for (const k of keys) { const b = await store.get(k); if (b) mb += b.size / 1e6; }
+  $(box + "Text").textContent = note || (keys.length
+    ? `Несохранённых записей: ${keys.length} (${mb.toFixed(0)} МБ) — они пока только в памяти браузера. Сохраните их в файлы телефона: они нужны для разметки на ПК. Автоматически видео никуда не отправляются.`
+    : "");
 }
 function downloadResults() {
   const f = new File([JSON.stringify(S.docs)], `rec-v1_${S.sessionId}.json`, { type: "application/json" });
@@ -497,7 +528,7 @@ async function start() {
   const ctx = makeCtx(device);
   const list = shuffle(configs(), S.seed);
   const recOk = typeof MediaRecorder !== "undefined";
-  await store.clear();
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* нет */ }   // чтобы браузер не стёр записи
   const recs = [];   // {name, file, blob-key, info, cfgIndex, repeat, base}
   const cam = new VideoSource($("video"));
   try {
@@ -538,7 +569,7 @@ async function start() {
         if (blob && blob.size && doc.status === "ok") {
           const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}`;
           const file = `${name}.${extOf(doc.params.recording.mime)}`;
-          await store.put(name, blob);
+          await store.put(file, blob);
           const rec = { name, file, info: doc.params.recording, cfgIndex: k, repeat: rep, base, liveRunId: doc.run_id };
           recs.push(rec); pending.push(rec);
           S.videos.push({ name, file });
@@ -555,7 +586,7 @@ async function start() {
           setBig("Отдыхайте", `${label}: проверка записи ${rec.repeat} из ${pending.length}`);
           const stepper = new FileStepper($("video"));
           try {
-            await stepper.open(await store.get(rec.name));
+            await stepper.open(await store.get(rec.file));
             const d = await replay({ ctx, adapter, base, stepper, rec, mode: "stream", repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
             d.params.config_index = k;
             await send(d);
@@ -579,7 +610,7 @@ async function start() {
         const stepper = new FileStepper($("video"));
         let adapter = null;
         try {
-          await stepper.open(await store.get(rec.name));
+          await stepper.open(await store.get(rec.file));
           await stepper.seek(rec.info.offset_s);
           const doc0 = baseDoc(ctx, rec.base.modelObj, rec.base.backend, "frames");
           adapter = await setupAdapter(ctx, doc0, rec.base.modelObj, rec.base.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
@@ -597,14 +628,14 @@ async function start() {
   } finally {
     cam.close();
     await sendBatch();
-    const uploaded = S.videos.length ? await uploadVideos() : true;
+    await uploadVideos();
     S.running = false;
     try { if (S.wakeLock) await S.wakeLock.release(); } catch { /* нет */ }
-    finish(uploaded);
+    await finish();
   }
 }
 
-function finish(uploaded) {
+async function finish() {
   $("run").hidden = true; $("done").hidden = false;
   say(S.stop ? "Остановлено" : "Готово");
   const n = S.docs.length;
@@ -613,9 +644,8 @@ function finish(uploaded) {
       ? `Результатов: ${n}, отправлено автоматически: ${S.sent}${S.unsent ? `, не отправлено: ${S.unsent} — нажмите «Скачать результаты»` : ""}.`
       : `Результатов: ${n}. Автоотправка не настроена — нажмите «Скачать результаты».`);
   $("btnResults").hidden = !S.unsent;
-  const need = S.videos.length && !uploaded;
-  $("videosBox").hidden = !need;
-  if (need) $("videosText").textContent = `Записей: ${S.videos.length}. Видео не отправляются автоматически — сохраните их одной кнопкой и передайте авторам (нужны для эталонной разметки на ПК).`;
+  await renderVideos();
+  if ((await store.keys()).length) say("Нажмите «Сохранить видео»");
   window.__mpbDone = true;
 }
 

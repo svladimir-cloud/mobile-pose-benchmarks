@@ -93,7 +93,7 @@ async function init() {
   if (!recOk) $("plan").textContent += " · запись видео в этом браузере недоступна — будут только подходы без записи";
   $("btnStart").onclick = start;
   $("btnStop").onclick = () => { S.stop = true; $("btnStop").disabled = true; say("Останавливаю"); setBig("Останавливаю…"); };
-  for (const id of ["btnVideos", "btnOldVideos"]) $(id).onclick = saveVideos;
+  for (const id of ["btnVideos", "btnOldVideos"]) $(id).onclick = saveArchive;
   for (const id of ["btnDelVideos", "btnDelOldVideos"]) $(id).onclick = deleteVideos;
   renderVideos();
   $("btnResults").onclick = downloadResults;
@@ -444,6 +444,7 @@ function keepLocal(doc) {
 }
 async function send(doc) {
   S.docs.push(doc);
+  await keepDoc(doc);
   try {
     const url = S.cfg.server ? abs("api/result") : S.cfg.results_endpoint;
     if (!url) { S.unsent++; keepLocal(doc); return; }
@@ -463,49 +464,167 @@ async function sendBatch() {
   } catch { /* нет связи */ }
 }
 // свой сервер (bench/server.py): записи загружаются сами и после этого удаляются из хранилища сайта
+// ---------------------------------------------------------------- архив сеанса: видео + результаты + описание
+// В хранилище сайта (IndexedDB) лежат записи (ключ — имя файла, «<сеанс>_…mp4») и копии результатов
+// (ключ «doc:<сеанс>/<run_id>»). Всё это переживает перезагрузку страницы и удаляется только после того, как
+// архив сеанса сохранён через «Поделиться» (или загружен на свой сервер).
+const sessionOfKey = (k) => (k.startsWith("doc:") ? k.slice(4).split("/")[0] : k.split("_")[0]);
+async function sessionsInStore() {
+  const by = new Map();
+  for (const k of await store.keys()) {
+    const sid = sessionOfKey(k);
+    if (!by.has(sid)) by.set(sid, { videos: [], docs: [] });
+    by.get(sid)[k.startsWith("doc:") ? "docs" : "videos"].push(k);
+  }
+  return by;
+}
+async function keepDoc(doc) {
+  try { await store.put(`doc:${S.sessionId}/${doc.run_id}`, new Blob([JSON.stringify(doc)], { type: "application/json" })); } catch { /* нет места */ }
+}
+
+// ZIP без сжатия (видео уже сжато): локальные заголовки + данные + центральный каталог
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+async function crc32(blob) {
+  let c = 0xFFFFFFFF;
+  for (let off = 0; off < blob.size; off += 8 << 20) {
+    const u = new Uint8Array(await blob.slice(off, off + (8 << 20)).arrayBuffer());
+    for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 0xFF] ^ (c >>> 8);
+  }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+async function makeZip(entries) {   // entries: [{name, blob}]
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.name), size = e.blob.size, crc = await crc32(e.blob);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, dosTime, true); h.setUint16(12, dosDate, true); h.setUint32(14, crc, true);
+    h.setUint32(18, size, true); h.setUint32(22, size, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(h.buffer, name, e.blob);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint16(10, 0, true); c.setUint16(12, dosTime, true); c.setUint16(14, dosDate, true); c.setUint32(16, crc, true);
+    c.setUint32(20, size, true); c.setUint32(24, size, true); c.setUint16(28, name.length, true);
+    c.setUint32(42, offset, true);
+    central.push(c.buffer, name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((a, x) => a + (x.byteLength ?? x.length), 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+
+const README = `Архив сеанса страницы rec.html (протокол rec-v1, docs/plan_realtime_recording.md).
+
+manifest.json — сводка: устройство, порядок конфигураций и для каждой записи — какой подход её дал и какие прогоны её обрабатывали.
+results/      — все результаты сеанса (формат docs/result_format.md), те же файлы, что отправлены автоматически.
+video/        — записи подходов «камера с записью».
+
+Связь: results/*.json -> params.recording.file = имя файла в video/; params.recording.offset_s и duration_s — где в ролике
+замеряемый отрезок упражнения; frames[].media_time_s — секунды от начала этого отрезка (одинаково для подхода и прогонов записи).
+На ПК: распаковать в datasets/media/recordings/<сеанс>/ и не переименовывать файлы.
+`;
+
+function manifestOf(sid, docs, videos) {
+  const d0 = docs[0] || {};
+  const cfgs = new Map();
+  for (const d of docs) {
+    const k = d.params && d.params.config_index;
+    if (k == null) continue;
+    if (!cfgs.has(k)) cfgs.set(k, { config_index: k, model: d.model.id, backend: d.model.backend_actual || d.model.backend_requested, runs: [], recordings: {} });
+    const c = cfgs.get(k), rec = d.params.recording;
+    c.runs.push({ run_id: d.run_id, file: `results/${d.run_id}.json`, condition: d.params.condition, repeat: d.params.repeat,
+      order_in_config: d.params.order_in_config ?? null, status: d.status, recording: rec ? rec.file || null : null });
+    if (rec && rec.file) {
+      const r = c.recordings[rec.file] || (c.recordings[rec.file] = { file: `video/${rec.file}`, in_archive: videos.includes(rec.file),
+        repeat: d.params.repeat, offset_s: rec.offset_s, duration_s: rec.duration_s, bytes: rec.bytes, mime: rec.mime, recorded_by: null, processed_by: [] });
+      if (d.params.condition === "live-rec") r.recorded_by = d.run_id; else r.processed_by.push({ run_id: d.run_id, condition: d.params.condition });
+    }
+  }
+  return {
+    protocol: "rec-v1", session_id: sid, created_at: d0.created_at || null, env: d0.env || null,
+    device: d0.device ? { user_label: d0.device.user_label, ua: d0.device.ua, platform: d0.device.platform, platform_version: d0.device.platform_version,
+      browser: d0.device.browser, browser_version: d0.device.browser_version } : null,
+    seed: d0.params ? d0.params.seed : null, exercise: d0.params ? d0.params.exercise : null,
+    n_results: docs.length, n_videos: videos.length,
+    configs: [...cfgs.values()].sort((a, b) => a.config_index - b.config_index).map((c) => ({ ...c, recordings: Object.values(c.recordings) })),
+  };
+}
+
+async function buildArchive(by) {
+  const entries = [{ name: "README.txt", blob: new Blob([README], { type: "text/plain" }) }];
+  const label = (S.device && S.device.user_label) || ($("devLabel").value || "").trim() || "phone";
+  for (const [sid, g] of by) {
+    const docs = [];
+    for (const k of g.docs) { const b = await store.get(k); if (b) { try { docs.push(JSON.parse(await b.text())); } catch { /* битый */ } } }
+    docs.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const pre = by.size > 1 ? `${sid}/` : "";
+    entries.push({ name: `${pre}manifest.json`, blob: new Blob([JSON.stringify(manifestOf(sid, docs, g.videos), null, 1)], { type: "application/json" }) });
+    for (const d of docs) entries.push({ name: `${pre}results/${d.run_id}.json`, blob: new Blob([JSON.stringify(d)], { type: "application/json" }) });
+    for (const k of g.videos) { const b = await store.get(k); if (b) entries.push({ name: `${pre}video/${k}`, blob: b }); }
+  }
+  const first = [...by.keys()][0] || "rec";
+  const name = `${first}_${label.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 30)}${by.size > 1 ? `_+${by.size - 1}` : ""}.zip`;
+  return new File([await makeZip(entries)], name, { type: "application/zip" });
+}
+
+// свой сервер (bench/server.py): видео загружаются сами; после этого записи сеанса удаляются из браузера
+// (результаты уже на сервере через /api/result)
 async function uploadVideos() {
   if (!S.cfg.server) return;
-  for (const k of await store.keys()) {
-    try {
-      const blob = await store.get(k);
-      const r = await fetch(abs("api/video?name=" + encodeURIComponent(k)), { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      await store.del(k);
-    } catch { /* останется в хранилище, будет предложено сохранить */ }
+  for (const [sid, g] of await sessionsInStore()) {
+    let ok = true;
+    for (const k of g.videos) {
+      try {
+        const blob = await store.get(k);
+        const r = await fetch(abs("api/video?name=" + encodeURIComponent(k)), { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+      } catch { ok = false; }
+    }
+    if (ok && sid === S.sessionId && !S.unsent) for (const k of [...g.videos, ...g.docs]) await store.del(k);
   }
 }
-// сохранить в файлы телефона: меню «Поделиться» (iPhone: «Сохранить N видео» -> Фото; Android: «Файлы»/Диск),
-// иначе — скачивание. Из хранилища сайта удаляются только после успешного «Поделиться».
-async function saveVideos() {
-  const keys = await store.keys(), files = [];
-  for (const k of keys) { const b = await store.get(k); if (b) files.push(new File([b], k, { type: b.type })); }
-  if (!files.length) return renderVideos();
-  if (navigator.canShare && navigator.canShare({ files })) {
+// один ZIP на всё несохранённое: «Поделиться» (iPhone: «Сохранить в Файлы»; Android: «Файлы»/Диск), иначе скачивание.
+// После успешного «Поделиться» сеансы из архива удаляются из браузера; после скачивания — остаются до кнопки «Удалить».
+async function saveArchive() {
+  const by = await sessionsInStore();
+  if (!by.size) return renderVideos();
+  renderVideos("Собираю архив…");
+  let file;
+  try { file = await buildArchive(by); } catch (e) { return renderVideos("Не удалось собрать архив: " + (e && e.message || e)); }
+  const keys = [...by.values()].flatMap((g) => [...g.videos, ...g.docs]);
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files, title: "Записи упражнения" });
+      await navigator.share({ files: [file], title: "Архив сеанса" });
       for (const k of keys) await store.del(k);
-      return renderVideos("Видео сохранены ✓");
+      return renderVideos(`Архив сохранён ✓ (${file.name})`);
     } catch { /* отмена — скачать */ }
   }
-  for (const f of files) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); await sleep(700); }
-  renderVideos("Видео скачаны в «Загрузки». Проверьте, что файлы там, затем можно удалить их из браузера.");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  renderVideos(`Архив скачан в «Загрузки» (${file.name}, ${(file.size / 1e6).toFixed(0)} МБ). Проверьте, что он там, затем можно удалить данные из браузера.`);
 }
 async function deleteVideos() {
-  if (!confirm("Удалить записи из памяти браузера? Сохранённые в файлы телефона копии останутся.")) return;
+  if (!confirm("Удалить записи и результаты из памяти браузера? Сохранённые архивы и отправленные результаты останутся.")) return;
   for (const k of await store.keys()) await store.del(k);
   renderVideos();
 }
-// блок «Записи» (на экране запуска и на итоговом): виден, пока в хранилище сайта есть несохранённые записи
+// блок «Архив» (на экране запуска и на итоговом): виден, пока в браузере есть несохранённые сеансы
 async function renderVideos(note = "") {
-  const keys = await store.keys();
+  const by = await sessionsInStore();
   for (const id of ["videosBox", "oldVideosBox"]) $(id).hidden = true;
   const box = S.running ? null : $("done").hidden ? "oldVideos" : "videos";
   if (!box) return;
-  $(box + "Box").hidden = !keys.length && !note;
-  let mb = 0;
-  for (const k of keys) { const b = await store.get(k); if (b) mb += b.size / 1e6; }
-  $(box + "Text").textContent = note || (keys.length
-    ? `Несохранённых записей: ${keys.length} (${mb.toFixed(0)} МБ) — они пока только в памяти браузера. Сохраните их в файлы телефона: они нужны для разметки на ПК. Автоматически видео никуда не отправляются.`
+  $(box + "Box").hidden = !by.size && !note;
+  let mb = 0, nv = 0;
+  for (const g of by.values()) for (const k of g.videos) { const b = await store.get(k); if (b) { mb += b.size / 1e6; nv++; } }
+  $(box + "Text").textContent = note || (by.size
+    ? `Не сохранено: ${by.size === 1 ? "1 сеанс" : by.size + " сеансов"}, видео ${nv} (${mb.toFixed(0)} МБ) — пока только в памяти браузера. Сохраните архив (видео + результаты + описание) в «Файлы»: видео нужны для эталона на ПК. Автоматически видео никуда не отправляются.`
     : "");
 }
 function downloadResults() {
@@ -647,7 +766,7 @@ async function finish() {
       : `Результатов: ${n}. Автоотправка не настроена — нажмите «Скачать результаты».`);
   $("btnResults").hidden = !S.unsent;
   await renderVideos();
-  if ((await store.keys()).length) say("Нажмите «Сохранить видео»");
+  if ((await sessionsInStore()).size) say("Нажмите «Сохранить архив»");
   window.__mpbDone = true;
 }
 

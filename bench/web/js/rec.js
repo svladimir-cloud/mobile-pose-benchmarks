@@ -34,7 +34,7 @@ const DEFAULT_CONFIGS = [
   ["yolo11n-pose-320", ["webgpu", "wasm"]],
 ];
 
-const S = { cfg: null, caps: null, device: null, versions: {}, stop: false, running: false, wakeLock: null,
+const S = { errors: [], cfg: null, caps: null, device: null, versions: {}, stop: false, running: false, wakeLock: null,
   docs: [], sent: 0, unsent: 0, videos: [], hidden: false };
 
 // ---------------------------------------------------------------- инициализация
@@ -181,26 +181,41 @@ function pickMime() {
   return "";
 }
 
+// Запись: перебираем форматы, пока MediaRecorder действительно не запустится (isTypeSupported на части
+// телефонов отвечает «да», а start() падает); последний вариант — без параметров (формат выбирает браузер).
 class Recorder {
-  constructor(stream) {
-    this.mime = pickMime();
-    const o = { videoBitsPerSecond: VIDEO_BPS };
-    if (this.mime) o.mimeType = this.mime;
-    this.r = new MediaRecorder(stream, o);
+  static async create(stream) {
+    const opts = [];
+    for (const t of ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=h264", "video/webm;codecs=vp8", "video/webm"]) {
+      try { if (MediaRecorder.isTypeSupported(t)) opts.push({ mimeType: t, videoBitsPerSecond: VIDEO_BPS }); } catch { /* нет */ }
+    }
+    opts.push({ videoBitsPerSecond: VIDEO_BPS }, {});
+    const errors = [];
+    for (const o of opts) {
+      const rec = new Recorder();
+      try { await rec.begin(stream, o); rec.tried = errors; return rec; } catch (e) { errors.push(`${o.mimeType || "по умолчанию"}: ${e && e.message || e}`); rec.abort(); }
+    }
+    throw new Error("запись видео не запускается: " + errors.join("; "));
+  }
+  begin(stream, o) {
+    this.mime = o.mimeType || "";
+    this.bps = o.videoBitsPerSecond || null;
     this.chunks = [];
+    this.r = new MediaRecorder(stream, o);
     this.r.ondataavailable = (e) => { if (e.data && e.data.size) this.chunks.push(e.data); };
     const s = stream.getVideoTracks()[0].getSettings();
     this.settings = { width: s.width || null, height: s.height || null, fps: s.frameRate || null };
-  }
-  start() {
-    return new Promise((res) => {
+    return new Promise((res, rej) => {
       let done = false;
-      const fin = () => { if (!done) { done = true; this.t0 = now(); res(); } };
-      this.r.onstart = fin;
-      this.r.start(1000);               // части по 1 с: запись не копится одним куском
-      setTimeout(fin, 1000);
+      const ok = () => { if (!done) { done = true; this.t0 = now(); res(); } };
+      const bad = (e) => { if (!done) { done = true; rej(e && e.error ? e.error : e || new Error("ошибка MediaRecorder")); } };
+      this.r.onstart = ok;
+      this.r.onerror = bad;
+      try { this.r.start(1000); } catch (e) { bad(e); return; }   // части по 1 с: запись не копится одним куском
+      setTimeout(() => (this.r.state === "recording" ? ok() : bad(new Error("не перешёл в состояние recording"))), 1500);
     });
   }
+  abort() { try { if (this.r && this.r.state !== "inactive") this.r.stop(); } catch { /* нет */ } }
   stop() {
     return new Promise((res) => {
       this.r.onstop = () => res(new Blob(this.chunks, { type: this.r.mimeType || this.mime || "video/webm" }));
@@ -208,7 +223,8 @@ class Recorder {
     });
   }
   info(bytes) {
-    return { mime: this.r.mimeType || this.mime || null, requested_mime: this.mime || null, video_bps: VIDEO_BPS, bytes, ...this.settings };
+    return { mime: this.r.mimeType || this.mime || null, requested_mime: this.mime || null, video_bps: this.bps, bytes, ...this.settings,
+      mime_fallbacks: this.tried && this.tried.length ? this.tried : undefined };
   }
 }
 
@@ -253,6 +269,7 @@ class FileStepper {
   constructor(video) { this.v = video; }
   async open(blob) {
     const v = this.v;
+    $("video").hidden = true; v.hidden = false;
     if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
     this.url = URL.createObjectURL(blob);
     v.muted = true; v.playsInline = true; v.loop = false; v.src = this.url;
@@ -278,7 +295,8 @@ class FileStepper {
   }
   close() {
     const v = this.v;
-    v.pause(); v.removeAttribute("src"); v.load();
+    v.pause(); v.playbackRate = 1; v.removeAttribute("src"); v.load();
+    v.hidden = true; $("video").hidden = false;
     if (this.url) URL.revokeObjectURL(this.url);
   }
 }
@@ -313,7 +331,7 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
   const overlay = $("overlay"), video = cam.video;
   S.hidden = document.hidden;
   let recorder = null;
-  if (cond === "live-rec") { recorder = new Recorder(video.srcObject); await recorder.start(); }
+  if (cond === "live-rec") recorder = await Recorder.create(video.srcObject);
   adapter.reset();
   const step = async (ts) => {
     const t0 = now();
@@ -749,7 +767,7 @@ async function heatProbe(ctx, phase) {
   for (let i = 0; i < ps.length && !S.stop; i++) {
     const { model, backend } = ps[i];
     setStatus(`Замер нагрева (${phase}) ${i + 1} из ${ps.length}: ${model.id} · ${backend}`); setBar(0);
-    const stepper = new FileStepper($("video"));
+    const stepper = new FileStepper($("video2"));
     let adapter = null;
     const rec = { name: vid.name, file: vid.url.split("/").pop(), info: { ...PROBE_SEG, fps: 30 }, repeat: 1 };
     try {
@@ -828,7 +846,9 @@ async function start(resumeSid) {
       setBig("Включаю камеру…", label);
       // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
       const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
-      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); } finally { clearTimeout(ask); }
+      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); }
+      catch (e) { throw new Error("камера не включилась: " + (e && e.name ? e.name + " " : "") + (e && e.message || e)); }
+      finally { clearTimeout(ask); }
       $("stage").classList.remove("covered");
       setBig("Загружаю модель…", label);
       const doc0 = baseDoc(ctx, model, backend, "speed");
@@ -858,7 +878,17 @@ async function start(resumeSid) {
       for (let j = 0; j < order.length && !S.stop; j++) {
         const [cond0, rep] = order[j];
         const cond = cond0 === "live-rec" && !recOk ? "live-norec" : cond0;   // нет MediaRecorder — только без записи
-        const { doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label });
+        let doc, blob;
+        try { ({ doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label })); }
+        catch (e) {
+          // подход не получился (например, запись не запустилась) — фиксируем ошибку и идём дальше
+          const msg = String(e && e.message || e);
+          S.errors.push(`${model.id} · ${backend}, подход ${j + 1} (${cond}): ${msg}`);
+          doc = segDoc(ctx, base, "speed", { condition: cond, repeat: rep, recording: null });
+          doc.status = "failed"; doc.error = msg; doc.source = cam.info(); blob = null;
+          setBig("Ошибка подхода", msg.slice(0, 80));
+          await sleep(2000);
+        }
         doc.params.config_index = k; doc.params.order_in_config = j; doc.params.config_attempt = attempt;
         if (j === 0) doc.cold_start = doc0.cold_start;
         // имя файла записи — в результате подхода и всех прогонов этой записи (связь «видео ↔ результаты»)
@@ -916,7 +946,7 @@ async function start(resumeSid) {
           n++;
           setStatus(`Проверка записей ${n} из ${nItems}: ${t.model.id} · ${t.backend} · ${mode === "stream" ? "как с камеры" : "все кадры"}`); setBar(0);
           setBig("Можно отдыхать", `телефон проверяет записи: ${n} из ${nItems}`);
-          const stepper = new FileStepper($("video"));
+          const stepper = new FileStepper($("video2"));
           try {
             await stepper.open(await recordingBlob(rec.file));
             if (!adapter) {
@@ -945,7 +975,12 @@ async function start(resumeSid) {
       (st.done[k].recordings || []).every((r) => r.stream) &&
       (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
   } catch (e) {
-    setStatus("Ошибка: " + (e && e.message || e));
+    const msg = String(e && e.message || e);
+    S.errors.push(msg);
+    setStatus("Ошибка: " + msg);
+    const d = baseDoc(ctx, { id: "-", family: "-", variant: "-", runtime: "-" }, "-", "speed");
+    d.status = "failed"; d.error = msg; d.params = { protocol: "rec-v1", session_id: S.sessionId, condition: "session-error" };
+    await send(d);
   } finally {
     cam.close();
     await sendBatch();
@@ -971,6 +1006,7 @@ async function finish() {
     $("doneText").textContent += S.uploaded ? " Видео и результаты сохранены на сервере ✓" : " Часть данных не сохранилась на сервере — нажмите «Сохранить архив».";
     if (!S.state.finished) $("doneText").textContent += " Сеанс не завершён: откройте страницу снова — можно продолжить с места остановки.";
   }
+  if (S.errors.length) $("doneText").textContent += " Ошибки: " + S.errors.join(" | ");
   $("btnResults").hidden = !S.unsent;
   await renderVideos();
   if ((await sessionsInStore()).size) say("Нажмите «Сохранить архив»");

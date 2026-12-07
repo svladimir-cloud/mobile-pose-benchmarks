@@ -23,6 +23,7 @@
   .muted { color:var(--muted); font-size:13px; }
   .stage { position:relative; background:#000; border-radius:12px; overflow:hidden; display:flex; justify-content:center; min-height:60vh; }
   .stage video { max-width:100%; max-height:70vh; display:block; }
+  .stage video[hidden] { display:none; }
   .stage canvas { position:absolute; inset:0; margin:auto; max-width:100%; max-height:70vh; pointer-events:none; }
   .stage.covered video, .stage.covered canvas { opacity:.15; }
   .hud { position:absolute; left:0; right:0; top:0; padding:10px; text-align:center; color:#fff; text-shadow:0 2px 8px #000; }
@@ -61,6 +62,7 @@
   <section class="card" id="run" hidden>
     <div class="stage" id="stage">
       <video id="video" muted playsinline></video>
+      <video id="video2" muted playsinline hidden></video>
       <canvas id="overlay"></canvas>
       <div class="hud"><div id="big">—</div><div id="bigSub"></div></div>
     </div>
@@ -70,7 +72,7 @@
   </section>
 
   <section class="card" id="done" hidden>
-    <h1 id="doneText">Готово</h1>
+    <h1 id="doneText" style="font-size:18px">Готово</h1>
     <button class="big alt" id="btnResults" hidden>Скачать результаты</button>
     <div id="videosBox" hidden>
       <p class="muted" id="videosText"></p>

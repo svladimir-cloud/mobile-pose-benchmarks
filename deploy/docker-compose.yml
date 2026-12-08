@@ -23,7 +23,7 @@ services:
 
   # быстрый туннель Cloudflare: HTTPS без домена и без открытых портов; адрес меняется при каждом перезапуске
   tunnel:
-    image: cloudflare/cloudflared:2025.11.1
+    image: cloudflare/cloudflared:2026.12.0
     restart: unless-stopped
     command: tunnel --no-autoupdate --url http://bench:8080
     depends_on: [bench]

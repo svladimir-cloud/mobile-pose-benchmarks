@@ -38,8 +38,10 @@ services:
     environment:
       DOMAIN: ${DOMAIN:-localhost}
       HTTPS_PORT: ${HTTPS_PORT:-443}
-    # 80 — только для выдачи сертификата и перенаправления на HTTPS; сайт — на HTTPS_PORT
-    ports: ["80:80", "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"]
+    # 80 — только для выдачи сертификата и перенаправления на HTTPS; сайт — на HTTPS_PORT.
+    # Если порт 80 занят nginx: CADDY_HTTP=127.0.0.1:18081, а nginx передаёт /.well-known/acme-challenge/ сюда
+    # (deploy/nginx-acme.conf.example)
+    ports: ["${CADDY_HTTP:-80}:80", "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

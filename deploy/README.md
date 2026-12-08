@@ -51,7 +51,7 @@ cd /opt/mpb/deploy && sudo docker compose --profile tunnel stop tunnel; sudo doc
 sudo docker compose logs caddy | grep -iE "certificate obtained|error" | tail -5
 ```
 
-Адрес: `https://<IP через дефисы>.sslip.io:8443/`. Если у хостинга есть свой сетевой экран, в нём должны быть открыты порты 80 и 8443.
+Адрес: `https://<IP через дефисы>.sslip.io:8443/`. Если порт 80 занят nginx — в `.env` добавить `CADDY_HTTP=127.0.0.1:18081` и подключить к nginx блок из `deploy/nginx-acme.conf.example` (только для имени стенда, остальные сайты nginx не затрагивает). Если у хостинга есть свой сетевой экран, в нём должны быть открыты порты 80 и 8443.
 
 Ссылка для телефона: `<адрес>/rec.html` (основной тест — `<адрес>/`).
 

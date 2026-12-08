@@ -1,0 +1,15 @@
+# Если порт 80 занят nginx: блок только для имени стенда (остальные сайты nginx он не затрагивает).
+# Проверку Let's Encrypt передаёт в Caddy (CADDY_HTTP=127.0.0.1:18081), остальное — на HTTPS-порт стенда.
+# Заменить STAND_HOST и 8443; положить в /etc/nginx/conf.d/mpb-acme.conf; sudo nginx -t && sudo systemctl reload nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name STAND_HOST;
+    location /.well-known/acme-challenge/ {
+        proxy_pass http://127.0.0.1:18081;
+        proxy_set_header Host $host;
+    }
+    location / {
+        return 301 https://$host:8443$request_uri;
+    }
+}

@@ -42,6 +42,17 @@ docker compose logs tunnel | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com'
 DOMAIN=bench.example.ru docker compose --profile domain up -d --build
 ```
 
+**Без Cloudflare, без своего домена** (нужно, если сервер и участники в России: провайдеры замедляют сайты за Cloudflare, и ссылка `trycloudflare.com` бесконечно грузится). Имя даёт бесплатный sslip.io по IP сервера, сертификат Let's Encrypt Caddy получает сам; нужен свободный порт 80 (только для выдачи сертификата), сайт — на `HTTPS_PORT` (8443, если 443 занят, например, Xray):
+
+```bash
+IP=$(curl -s -4 ifconfig.me)
+printf 'BENCH_PORT=18765\nDOMAIN=%s.sslip.io\nHTTPS_PORT=8443\n' "${IP//./-}" | sudo tee /opt/mpb/deploy/.env
+cd /opt/mpb/deploy && sudo docker compose --profile tunnel stop tunnel; sudo docker compose --profile domain up -d --build
+sudo docker compose logs caddy | grep -iE "certificate obtained|error" | tail -5
+```
+
+Адрес: `https://<IP через дефисы>.sslip.io:8443/`. Если у хостинга есть свой сетевой экран, в нём должны быть открыты порты 80 и 8443.
+
 Ссылка для телефона: `<адрес>/rec.html` (основной тест — `<адрес>/`).
 
 Откуда веса (`MODELS=… docker compose … up -d --build`):

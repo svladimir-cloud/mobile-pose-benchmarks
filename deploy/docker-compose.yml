@@ -2,6 +2,7 @@
 #   docker compose --profile tunnel up -d --build   — стенд + туннель Cloudflare (адрес https://….trycloudflare.com, без домена)
 #   docker compose logs tunnel | grep trycloudflare   — узнать адрес
 #   DOMAIN=bench.example.ru docker compose --profile domain up -d --build   — свой домен (VPS, сертификат Let's Encrypt)
+#   без домена: DOMAIN=<IP через дефисы>.sslip.io; если 443 занят — HTTPS_PORT=8443 (настройки удобно держать в deploy/.env)
 # Результаты, журнал и записи сеансов — на хосте в deploy/data/ (вне git: обновление `git pull` их не трогает).
 services:
   bench:
@@ -36,7 +37,9 @@ services:
     profiles: ["domain"]
     environment:
       DOMAIN: ${DOMAIN:-localhost}
-    ports: ["80:80", "443:443"]
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+    # 80 — только для выдачи сертификата и перенаправления на HTTPS; сайт — на HTTPS_PORT
+    ports: ["80:80", "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

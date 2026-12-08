@@ -2,8 +2,11 @@
 #   docker build -f deploy/Dockerfile -t mpb-bench .
 # Этапы: рантаймы браузера из npm -> веса моделей (как в сборке GitHub Pages, с экспортом YOLO в ONNX) -> итоговый образ.
 
+# Базовые образы: Docker Hub по умолчанию; если он недоступен — REGISTRY=mirror.gcr.io/library/ (зеркало Google)
+ARG REGISTRY=
+
 # --- 1. рантаймы браузера (MediaPipe, TF.js, ONNX Runtime Web) -> bench/web/vendor
-FROM node:22-slim AS vendor
+FROM ${REGISTRY}node:22-slim AS vendor
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -15,7 +18,7 @@ RUN node tools/vendor.mjs
 #   MODELS=pages (по умолчанию) — готовые файлы с GitHub Pages: только скачивание (~300 МБ), без PyTorch, хватает 1 ГБ ОЗУ;
 #   MODELS=fetch — из первоисточников с экспортом YOLO в ONNX, как сборка Pages (~10 мин, ~2 ГБ ОЗУ и ~3 ГБ диска временно);
 #   MODELS=local — готовая папка models/cache из репозитория (например, скопированная с ПК).
-FROM python:3.12-slim AS models
+FROM ${REGISTRY}python:3.12-slim AS models
 ARG MODELS=pages
 ARG PAGES_BASE=https://svladimir-cloud.github.io/mobile-pose-benchmarks/
 WORKDIR /src
@@ -34,7 +37,7 @@ RUN if [ "$MODELS" = "pages" ]; then \
  && rm -rf models/cache/ref-* models/cache/*/*.pt
 
 # --- 3. итоговый образ: только сервер стенда (стандартная библиотека Python), страница, рантаймы, веса
-FROM python:3.12-slim
+FROM ${REGISTRY}python:3.12-slim
 WORKDIR /app
 COPY bench bench
 COPY models/sources.json models/manifest.json models/

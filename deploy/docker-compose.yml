@@ -13,6 +13,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
+        REGISTRY: ${REGISTRY:-}   # mirror.gcr.io/library/ — если Docker Hub недоступен
         MODELS: ${MODELS:-pages}   # pages — готовые веса с GitHub Pages (1 ГБ ОЗУ хватает); fetch — из первоисточников; local — models/cache
     image: mpb-bench
     restart: unless-stopped
@@ -35,7 +36,7 @@ services:
 
   # свой домен: Caddy получает сертификат сам (порты 80 и 443 должны быть открыты, DNS домена -> этот сервер)
   caddy:
-    image: caddy:2.10
+    image: ${REGISTRY:-}caddy:2.10
     restart: unless-stopped
     profiles: ["domain"]
     environment:

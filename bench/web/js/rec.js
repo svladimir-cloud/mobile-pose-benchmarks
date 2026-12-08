@@ -791,6 +791,33 @@ async function heatProbe(ctx, phase) {
   }
 }
 
+// Перед первым подходом: ждём, пока в кадре стабильно (POSE_HOLD_MS подряд) видно POSE_FRAC точек скелета
+// (score >= 0,3 и внутри кадра), затем — обычный отсчёт. Через POSE_MAX_S ожидания отсчёт начинается всё равно
+// (при повороте на 45° часть точек дальней стороны может не набрать уверенности).
+const POSE_FRAC = 0.8, POSE_HOLD_MS = 1000, POSE_MAX_S = SHORT ? 5 : 40;
+async function waitForPose(adapter, cam, label) {
+  const video = cam.video, overlay = $("overlay");
+  const need = Math.ceil(POSE_FRAC * 17);
+  const t0 = now();
+  let okSince = null, lastSay = t0;
+  adapter.reset();
+  while (!S.stop) {
+    await cam.next();
+    const r = await withTimeout(adapter.estimate(video, now()), FRAME_TIMEOUT_MS, "кадр");
+    drawSkeleton(overlay, video, r.kps);
+    const { w, h } = srcSize(video);
+    const n = r.kps ? r.kps.filter((p) => p[2] >= 0.3 && p[0] >= 0 && p[1] >= 0 && p[0] < w && p[1] < h).length : 0;
+    setBig(`Видно точек: ${n} из 17`, n >= need ? "отлично, не двигайтесь" : `встаньте так, чтобы было видно всё тело (нужно ${need})`);
+    if (n >= need) {
+      if (okSince === null) okSince = now();
+      if (now() - okSince >= POSE_HOLD_MS) { beep(880, 200); return true; }
+    } else okSince = null;
+    if (now() - t0 > POSE_MAX_S * 1000) { say("Начинаем. Постарайтесь, чтобы было видно всё тело"); return false; }
+    if (now() - lastSay > 15000) { lastSay = now(); say("Отойдите дальше, чтобы было видно всё тело"); }
+  }
+  return false;
+}
+
 // Доступ к камере — до любых замеров: если его не дали, ничего не запускаем (иначе отказ обнаружится только
 // после замера нагрева). Разрешение сохраняется для сайта, дальше камера включается без вопросов.
 async function ensureCamera() {
@@ -886,7 +913,8 @@ async function start(resumeSid) {
       const base = { modelObj: model, backend, model: doc0.model };
       if (!firstDone) {
         firstDone = true;
-        say("Сядьте на стул вполоборота к телефону, руки скрестите на груди");
+        say("Сядьте на стул вполоборота к телефону, руки скрестите на груди. Нужно, чтобы было видно всё тело");
+        await waitForPose(adapter, cam, label);
         await countdown(EX.first, "Сядьте на стул", "вполоборота к телефону, руки на груди");
       }
       // живые подходы ABBA (что первое — по номеру конфигурации в сохранённом порядке)

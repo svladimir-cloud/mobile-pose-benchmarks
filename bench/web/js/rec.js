@@ -21,7 +21,7 @@ const FACING = QS.get("facing") === "environment" ? "environment" : "user";
 // Упражнение: подъём со стула, руки скрещены на груди, корпус под ~45° к телефону; темп задают сигналы.
 const EX = SHORT
   ? { name: "sit-to-stand-arms-crossed-45", still: 1, reps: 2, period: 1.5, pre: 3, rest: 2, first: 3 }
-  : { name: "sit-to-stand-arms-crossed-45", still: 3, reps: 10, period: 3, pre: 8, rest: 7, first: 20 };
+  : { name: "sit-to-stand-arms-crossed-45", still: 3, reps: 10, period: 3, pre: 4, rest: 3, first: 10 };
 const MEASURE_S = 2 * EX.still + EX.reps * EX.period;
 const REPLAY_WARM_S = 3;                  // запись прогоняется с запасом до начала упражнения (прогрев трекинга)
 const ALL_FRAMES_MAX_S = SHORT ? 120 : 15 * 60;
@@ -791,10 +791,29 @@ async function heatProbe(ctx, phase) {
   }
 }
 
+// Доступ к камере — до любых замеров: если его не дали, ничего не запускаем (иначе отказ обнаружится только
+// после замера нагрева). Разрешение сохраняется для сайта, дальше камера включается без вопросов.
+async function ensureCamera() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: FACING }, audio: false });
+    s.getTracks().forEach((t) => t.stop());
+    return null;
+  } catch (e) { return e || new Error("нет доступа к камере"); }
+}
+
 async function start(resumeSid) {
   if (S.running) return;
   S.running = true; S.stop = false;
   unlockAudio();
+  $("plan").textContent = "Запрашиваю доступ к камере…";
+  const camErr = await ensureCamera();
+  if (camErr) {
+    S.running = false;
+    $("plan").textContent = `Нет доступа к камере (${camErr.name || camErr.message}). Разрешите камеру для этого сайта: значок слева от адреса → «Разрешения» → «Камера» → «Разрешить», затем снова нажмите «Начать» (обновлять страницу не нужно).`;
+    $("plan").style.color = "var(--bad)";
+    return;
+  }
+  $("plan").style.color = "";
   try { localStorage.setItem("mpb.devLabel", $("devLabel").value.trim()); } catch { /* нет */ }
   $("setup").hidden = true; $("run").hidden = false; $("done").hidden = true;
   await acquireWakeLock();

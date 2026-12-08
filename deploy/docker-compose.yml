@@ -4,6 +4,9 @@
 #   DOMAIN=bench.example.ru docker compose --profile domain up -d --build   — свой домен (VPS, сертификат Let's Encrypt)
 #   без домена: DOMAIN=<IP через дефисы>.sslip.io; если 443 занят — HTTPS_PORT=8443 (настройки удобно держать в deploy/.env)
 # Результаты, журнал и записи сеансов — на хосте в deploy/data/ (вне git: обновление `git pull` их не трогает).
+# постоянное имя проекта: контейнеры mpb-bench-1, mpb-tunnel-1, mpb-caddy-1 — не пересекаются с другими проектами на сервере
+name: mpb
+
 services:
   bench:
     build:

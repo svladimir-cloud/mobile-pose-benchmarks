@@ -326,25 +326,33 @@ def strip_personal(doc: dict) -> dict:
     return doc
 
 
+def _run_id_of(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("run_id")
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def save_result(doc: dict) -> str:
     RAW.mkdir(parents=True, exist_ok=True)
     doc = strip_personal(doc)
-    dev = doc.get("device", {})
+    dev = doc.get("device") or {}
     device = dev.get("user_label") or dev.get("ua_model") or dev.get("platform") or "device"
-    model = doc.get("model", {})
+    model = doc.get("model") or {}
     stamp = (doc.get("created_at") or dt.datetime.now(dt.timezone.utc).isoformat())[:19].replace("-", "").replace(":", "").replace("T", "-")
     name = "_".join([stamp, slug(device), slug(model.get("id", "model")), slug(model.get("backend_requested", "")),
                      slug(doc.get("mode", ""))]) + ".json"
     path = RAW / name
     i = 1
-    while path.exists():
+    # тот же результат (run_id) повторно — перезаписать, а не плодить копии _1, _2
+    while path.exists() and _run_id_of(path) != doc.get("run_id"):
         path = RAW / name.replace(".json", f"_{i}.json")
         i += 1
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     t = doc.get("timing") or {}
     line = (f"| {doc.get('created_at', '')[:19]} | {doc.get('run_id', '')} | {model.get('id', '')} | "
             f"{model.get('backend_actual') or model.get('backend_requested', '')} | {doc.get('env', '')} / {slug(device)} | "
-            f"{doc.get('mode', '')} {doc.get('source', {}).get('name', '')} | {t.get('n_measure', len(doc.get('predictions') or doc.get('frames') or []))} | "
+            f"{doc.get('mode', '')} {(doc.get('source') or {}).get('name', '')} | {t.get('n_measure', len(doc.get('predictions') or doc.get('frames') or []))} | "
             f"results/raw/{path.name} | {doc.get('status', '')} |\n")
     with _log_lock:
         if not RUNS_LOG.exists() or "| дата |" not in RUNS_LOG.read_text(encoding="utf-8"):

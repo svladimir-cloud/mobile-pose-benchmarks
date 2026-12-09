@@ -115,7 +115,7 @@ async function init() {
   });
   window.__mpbRec = S;
   if (S.cfg.server) {
-    await checkpoint();          // дозагрузить то, что осталось в браузере с прошлого раза (тот же адрес)
+    await checkpoint();          // дозагрузить оставшееся с прошлого раза (после загрузки видео удаляются из браузера)
     renderVideos();
     await findResumable();
   }
@@ -653,7 +653,11 @@ async function putServer(sid, name, blob) {
 // note — показывать ход и итог (крупная подпись и строка состояния); итог держится 2 с, чтобы его было видно
 // keepVideos — видео загрузить, но оставить в браузере (они ещё нужны для прогонов записей в конце сеанса);
 // уже загруженные повторно не отправляются
-const uploadedVideos = new Set();
+const uploadedVideos = new Set((() => { try { return JSON.parse(localStorage.getItem("mpb.uploaded") || "[]"); } catch { return []; } })());
+function markUploaded(k) {
+  uploadedVideos.add(k);
+  try { localStorage.setItem("mpb.uploaded", JSON.stringify([...uploadedVideos].slice(-500))); } catch { /* нет */ }
+}
 async function checkpoint(note = "", keepVideos = false) {
   if (!S.cfg || !S.cfg.server) return false;
   const by = await sessionsInStore();
@@ -667,8 +671,20 @@ async function checkpoint(note = "", keepVideos = false) {
     for (const [k, name] of items) {
       const isVideo = name.startsWith("video/");
       try {
-        if (!(isVideo && uploadedVideos.has(k))) { const b = await store.get(k); if (b) await putServer(sid, name, b); done++; }
-        if (isVideo) uploadedVideos.add(k);
+        if (!(isVideo && uploadedVideos.has(k))) {
+          const b = await store.get(k);
+          // видео того же размера уже есть на сервере (например, загружено прошлой версией страницы) — не загружать повторно
+          let already = false;
+          if (b && isVideo) {
+            try {
+              const h = await fetch(abs(`media/recordings/${encodeURIComponent(sid)}/${name}`), { method: "HEAD", cache: "no-store" });
+              already = h.ok && Number(h.headers.get("content-length")) === b.size;
+            } catch { /* нет связи — загрузить */ }
+          }
+          if (b && !already) await putServer(sid, name, b);
+          done++;
+        }
+        if (isVideo) markUploaded(k);
         if (!(isVideo && keepVideos)) await store.del(k);
       } catch { failed++; }
       show();
@@ -689,12 +705,26 @@ async function finalizeServer(sid) {
   try { const r = await fetch(abs(`api/rec/finalize?session=${encodeURIComponent(sid)}`), { method: "POST" }); return r.ok; } catch { return false; }
 }
 // видео для досчёта: из браузера или (если уже на сервере) скачать обратно
+// скачанное сохраняется в браузере (не качать заново для следующего прогона); до 3 попыток при сбое сети
 async function recordingBlob(file) {
   const b = await store.get(file);
   if (b) return b;
-  const r = await fetch(abs(`media/recordings/${encodeURIComponent(S.sessionId)}/video/${encodeURIComponent(file)}`));
-  if (!r.ok) throw new Error(`нет записи ${file} (HTTP ${r.status})`);
-  return r.blob();
+  let err = null;
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const r = await fetch(abs(`media/recordings/${encodeURIComponent(S.sessionId)}/video/${encodeURIComponent(file)}`), { cache: "no-store" });
+      if (!r.ok) throw new Error(`нет записи ${file} (HTTP ${r.status})`);
+      const blob = await r.blob();
+      markUploaded(file);
+      await store.put(file, blob);
+      return blob;
+    } catch (e) { err = e; await sleep(2000 * i); }
+  }
+  throw new Error(`не удалось скачать запись ${file}: ${err && err.message || err}`);
+}
+function waitVisible() {
+  if (!document.hidden) return Promise.resolve();
+  return new Promise((r) => { const f = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", f); r(); } }; document.addEventListener("visibilitychange", f); });
 }
 
 // один ZIP на всё несохранённое: «Поделиться» (iPhone: «Сохранить в Файлы»; Android: «Файлы»/Диск), иначе скачивание.
@@ -961,7 +991,7 @@ async function start(resumeSid) {
       if (!S.stop) st.done[k] = { live: true, attempt, replay_all: null,
         recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId, stream: null })) };
       setBig("Отдыхайте", "");
-      await checkpoint("Сохраняю на сервер", true);   // видео остаются в браузере до прогонов в конце
+      await checkpoint("Сохраняю на сервер");   // видео — на сервер и из браузера (для прогонов в конце скачиваются обратно по одной модели)
     }
     // Прогоны записей — после всех подходов, без человека (включая конфигурации прошлых запусков):
     // по каждой конфигурации — все её записи по виртуальным часам (1а), затем все кадры первой записи (1б).
@@ -997,28 +1027,42 @@ async function start(resumeSid) {
           n++;
           setStatus(`Проверка записей ${n} из ${nItems}: ${t.model.id} · ${t.backend} · ${mode === "stream" ? "как с камеры" : "все кадры"}`); setBar(0);
           setBig("Можно отдыхать", `телефон проверяет записи: ${n} из ${nItems}`);
-          const stepper = new FileStepper($("video2"));
-          try {
-            await stepper.open(await recordingBlob(rec.file));
-            if (!adapter) {
-              await stepper.seek(rec.info.offset_s);
-              const doc0 = baseDoc(ctx, t.model, t.backend, mode === "stream" ? "speed" : "frames");
-              adapter = await setupAdapter(ctx, doc0, t.model, t.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
-              coldStart = doc0.cold_start; modelInfo = doc0.model;
-            }
-            const d = await replay({ ctx, adapter, base: { ...base0, model: modelInfo }, stepper, rec, mode, repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
+          // до 3 попыток: прогон, прерванный уходом вкладки в фон или сбоем сети, повторяется после возврата на вкладку
+          let d = null, lastErr = null;
+          for (let tryN = 1; tryN <= 3 && !S.stop && !d; tryN++) {
+            if (document.hidden) { setBig("Вернитесь на эту вкладку", "проверка записей продолжится"); await waitVisible(); await acquireWakeLock(); }
+            const stepper = new FileStepper($("video2"));
+            try {
+              await stepper.open(await recordingBlob(rec.file));
+              if (!adapter) {
+                await stepper.seek(rec.info.offset_s);
+                const doc0 = baseDoc(ctx, t.model, t.backend, mode === "stream" ? "speed" : "frames");
+                adapter = await setupAdapter(ctx, doc0, t.model, t.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
+                coldStart = doc0.cold_start; modelInfo = doc0.model;
+              }
+              const r = await replay({ ctx, adapter, base: { ...base0, model: modelInfo }, stepper, rec, mode, repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
+              if (r.status === "invalid" && !S.stop) { lastErr = new Error(r.error); continue; }   // вкладку скрывали — повторить
+              d = r;
+              d.params.attempts = tryN;
+            } catch (e) { lastErr = e; await sleep(3000 * tryN); }
+            finally { stepper.close(); }
+          }
+          if (d) {
             if (coldStart) { d.cold_start = coldStart; coldStart = null; }
             d.params.config_index = t.k; d.params.config_attempt = t.attempt;
             await send(d);
             if (d.status === "ok") { if (mode === "stream") rec.ref.stream = d.run_id; else st.done[t.k].replay_all = d.run_id; }
-          } catch (e) {
-            const d = segDoc(ctx, { ...base0, model: modelInfo || { id: t.model.id } }, mode === "stream" ? "speed" : "frames",
-              { condition: mode === "stream" ? "replay-stream" : "replay-all", repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt });
-            d.status = "failed"; d.error = String(e && e.message || e); await send(d);
-          } finally { stepper.close(); }
+          } else if (!S.stop) {
+            d = segDoc(ctx, { ...base0, model: modelInfo || { id: t.model.id } }, mode === "stream" ? "speed" : "frames",
+              { condition: mode === "stream" ? "replay-stream" : "replay-all", repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt, attempts: 3 });
+            d.status = "failed"; d.error = String(lastErr && lastErr.message || lastErr); await send(d);
+            S.errors.push(`${t.model.id} · ${t.backend}, ${mode === "stream" ? "как с камеры" : "все кадры"}: ${d.error}`);
+          }
         }
         if (adapter) adapter.dispose();
-        await checkpoint("Сохраняю на сервер", true);
+        await checkpoint("Сохраняю на сервер");
+        // видео этой модели больше не нужны: в браузере не держим (не больше двух видео одновременно)
+        for (const f of new Set(t.items.map((x) => x.rec.file))) if (uploadedVideos.has(f)) await store.del(f);
       }
     }
     if (!S.stop) { setBig("Можно отдыхать", "замер нагрева в конце"); await heatProbe(ctx, "end"); }

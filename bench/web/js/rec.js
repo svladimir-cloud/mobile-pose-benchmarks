@@ -362,7 +362,7 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
   }
   timers.push(setTimeout(() => setBig("Сидите", label), (EX.still + EX.reps * EX.period) * 1000));
   const lat = [], e2e = [], frames = [], events = eventTracker();
-  let processed = 0, heap = heapMb() || 0;
+  let processed = 0, heap = heapMb() || 0, pres0 = null, pres1 = null;
   while (now() - start < MEASURE_S * 1000 && !S.stop) {
     const f = await cam.next();
     const { r, t0, t1, t2 } = await step(f.frameTs);
@@ -370,8 +370,9 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
     lat.push(t1 - t0);
     if (f.frameTs && f.frameTs <= t2) e2e.push(t2 - f.frameTs);
     const ev = events.step(r, t1 - t0);
+    if (f.presented != null) { if (pres0 === null) pres0 = f.presented; pres1 = f.presented; }
     frames.push({ i: processed - 1, media_time_s: round(((f.frameTs || t0) - start) / 1000, 4), t_ms: round(t0 - start, 1),
-      infer_ms: round(t1 - t0, 2), ...ev, kps: roundKps(r.kps) });
+      infer_ms: round(t1 - t0, 2), presented: f.presented ?? null, ...ev, kps: roundKps(r.kps) });
     if (processed % 15 === 0) { heap = Math.max(heap, heapMb() || 0); setBar((now() - start) / (MEASURE_S * 1000)); }
   }
   const end = now();
@@ -392,6 +393,9 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
     frames_presented: fps ? Math.round(dur * fps) : null, frames_processed: processed,
     // по заявленной частоте камеры (presentedFrames в Safari недостоверен)
     dropped_frames_pct: fps ? round(100 * Math.max(0, 1 - processed / (dur * fps)), 1) : null,
+    // фактическая частота камеры за подход — по presentedFrames (Chrome/Android; в Safari счётчик недостоверен)
+    camera_frames: pres0 !== null ? pres1 - pres0 + 1 : null,
+    camera_fps_measured: pres0 !== null && dur ? round((pres1 - pres0 + 1) / dur, 2) : null,
     events: events.summary(),
   };
   doc.memory.js_heap_mb_peak = heap || null;

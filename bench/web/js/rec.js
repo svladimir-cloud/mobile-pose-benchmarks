@@ -26,6 +26,7 @@ const MEASURE_S = 2 * EX.still + EX.reps * EX.period;
 const REPLAY_WARM_S = 3;                  // запись прогоняется с запасом до начала упражнения (прогрев трекинга)
 const ALL_FRAMES_MAX_S = SHORT ? 120 : 15 * 60;
 const DET_INTERVAL = 10;
+const MODE_RU = { stream: "как с камеры", same: "те же кадры", all: "все кадры" };
 const VIDEO_BPS = 2_500_000;
 const DEFAULT_CONFIGS = [
   ["blazepose-lite", ["gpu"]], ["blazepose-full", ["cpu"]],
@@ -126,7 +127,7 @@ async function findResumable() {
   try {
     const r = await fetch(abs("api/rec/sessions"), { cache: "no-store" });
     const all = (await r.json()).sessions || [];
-    const mine = all.filter((x) => !x.finished && x.ua === navigator.userAgent)
+    const mine = all.filter((x) => (!x.finished || x.n_all < x.n_need_all) && x.ua === navigator.userAgent)
       .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
     if (!mine.length) return;
     const x = mine[0];
@@ -282,6 +283,17 @@ class FileStepper {
     v.pause();
     v.currentTime = Math.max(0, t);
     await once(v, "seeked", 5000);
+  }
+  // перемотка с фактическим временем показанного кадра (requestVideoFrameCallback после seeked; иначе — цель)
+  async seekExact(t) {
+    const v = this.v;
+    v.pause();
+    let mt = null;
+    const shown = new Promise((res) => { const g = setTimeout(res, 400); v.requestVideoFrameCallback((ts, md) => { clearTimeout(g); mt = md.mediaTime; res(); }); });
+    v.currentTime = Math.max(0, t);
+    await once(v, "seeked", 5000);
+    await shown;
+    return mt ?? t;
   }
   next(rate = 1) {
     const v = this.v;
@@ -491,6 +503,80 @@ async function replay({ ctx, adapter, base, stepper, rec, mode, repeat, liveRunI
   if (S.hidden) { doc.status = "invalid"; doc.error = "вкладка была скрыта во время прогона записи"; doc.validity.hidden_during_run = true; }
   if (S.stop) { doc.status = "invalid"; doc.error = "остановлено"; }
   if (!processed && doc.status === "ok") { doc.status = "failed"; doc.error = "не удалось получить кадры записи"; }
+  return doc;
+}
+
+// mode «те же кадры» (1в): ровно те кадры записи, которые модель обработала в живом подходе (по
+// frames[].media_time_s живого результата + offset_s записи; точность сопоставления ±1 кадр). Время на кадр
+// и точки сравниваются с живым подходом покадрово: разница — только в источнике кадра (камера / файл).
+async function liveDocOf(runId) {
+  const b = await store.get(`doc:${S.sessionId}/${runId}`);
+  if (b) { try { return JSON.parse(await b.text()); } catch { /* битый — с сервера */ } }
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const r = await fetch(abs(`media/recordings/${encodeURIComponent(S.sessionId)}/results/${encodeURIComponent(runId)}.json`), { cache: "no-store" });
+      if (r.ok) return await r.json();
+      if (r.status === 404) break;
+    } catch { /* сеть — ещё попытка */ }
+    await sleep(2000 * i);
+  }
+  throw new Error("нет результата живого подхода " + runId);
+}
+async function replaySame({ ctx, adapter, base, stepper, rec, repeat, liveRunId, onProgress }) {
+  const live = await liveDocOf(liveRunId);
+  const targets = (live.frames || []).filter((f) => Number.isFinite(f.media_time_s)).map((f) => ({ i: f.i, t: f.media_time_s }));
+  if (!targets.length) throw new Error("в результате живого подхода нет кадров");
+  const doc = segDoc(ctx, base, "frames", { condition: "replay-same", repeat, recording: rec.info, live_run_id: liveRunId, n_live_frames: targets.length });
+  const off = rec.info.offset_s, segEnd = off + rec.info.duration_s;
+  doc.params.segment_s = [round(off, 3), round(segEnd, 3)];
+  const v = stepper.v, overlay = $("overlay");
+  const { w, h } = srcSize(v);
+  doc.source = { kind: "recording", name: rec.name, width: w, height: h, fps: rec.info.fps, facing: null };
+  S.hidden = document.hidden;
+  const step = rec.info.fps ? 1 / rec.info.fps : 1 / 30;
+  const first = off + Math.max(0, targets[0].t);
+  // прогрев трекинга, как в живом подходе: кадры за REPLAY_WARM_S до первого живого кадра — по порядку, не в замер
+  await stepper.seek(Math.max(0, first - REPLAY_WARM_S));
+  adapter.reset();
+  const base0 = now() + 1;
+  let cur = -Infinity, nw = 0, lastTs = 0;
+  const ts = (t) => (lastTs = Math.max(lastTs + 1, base0 + t * 1000));
+  while (!S.stop) {
+    const f = await stepper.next(0.5);
+    if (!f) break;
+    cur = f.mediaTime;
+    if (cur >= first - step / 2) break;
+    await withTimeout(adapter.estimate(v, ts(cur)), FRAME_TIMEOUT_MS, "кадр"); nw++;
+  }
+  const lat = [], frames = [], events = eventTracker(), devs = [];
+  let seeks = 0;
+  const wall0 = now();
+  for (let j = 0; j < targets.length && !S.stop; j++) {
+    const want = off + targets[j].t;
+    if (want > segEnd + 0.5) break;
+    if (!(Math.abs(cur - want) <= step / 2)) {
+      if (want > cur && want - cur < 0.4) {        // близко впереди — шагами (дешевле перемотки)
+        while (cur < want - step / 2) { const f = await stepper.next(0.5); if (!f) break; cur = f.mediaTime; }
+      } else { cur = await stepper.seekExact(want + 0.001); seeks++; }
+    }
+    const t0 = now();
+    const r = await withTimeout(adapter.estimate(v, ts(cur)), FRAME_TIMEOUT_MS, "кадр");
+    const t1 = now();
+    drawSkeleton(overlay, v, r.kps);
+    lat.push(t1 - t0);
+    devs.push(Math.abs(cur - want) * 1000);
+    const ev = events.step(r, t1 - t0);
+    frames.push({ i: j, live_i: targets[j].i, media_time_s: round(targets[j].t, 4), video_time_s: round(cur, 4),
+      dev_ms: round((cur - want) * 1000, 1), t_ms: null, infer_ms: round(t1 - t0, 2), ...ev, kps: roundKps(r.kps) });
+    if (onProgress && j % 10 === 0) onProgress(j / targets.length);
+  }
+  const ls = summarize(lat), ds = summarize(devs);
+  doc.timing = { n_warmup: nw, n_measure: frames.length, latency_ms: pick(ls), events: events.summary(),
+    seeks, wall_s: round((now() - wall0) / 1000, 1), match_dev_ms: { p50: ds.p50, p95: ds.p95 } };
+  doc.frames = frames;
+  if (S.hidden) { doc.status = "invalid"; doc.error = "вкладка была скрыта во время прогона записи"; doc.validity.hidden_during_run = true; }
+  if (S.stop) { doc.status = "invalid"; doc.error = "остановлено"; }
+  if (!frames.length && doc.status === "ok") { doc.status = "failed"; doc.error = "не удалось получить кадры записи"; }
   return doc;
 }
 
@@ -995,12 +1081,16 @@ async function start(resumeSid) {
     }
     // Прогоны записей — после всех подходов, без человека (включая конфигурации прошлых запусков):
     // по каждой конфигурации — все её записи по виртуальным часам (1а), затем все кадры первой записи (1б).
-    if (!S.stop && list.some(({ k }) => st.done[k] && st.done[k].live)) {
+    if (!S.stop && firstDone) {
       say("Упражнения закончены. Спасибо! Дальше телефон работает сам, не блокируйте экран");
       $("stage").classList.add("covered");
       setBig("Можно отдыхать", "замер нагрева после упражнений");
       await heatProbe(ctx, "after-live");
       await checkpoint();
+    }
+    else if (!S.stop) {   // продолжение без подходов — только прогоны записей
+      $("stage").classList.add("covered");
+      say("Телефон проверяет записи. Не блокируйте экран");
     }
     const tasks = [];
     for (const { model, backend, k } of list) {
@@ -1010,6 +1100,7 @@ async function start(resumeSid) {
       for (const r of d.recordings || []) {
         const rec = { name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: r.repeat, liveRunId: r.live_run_id, ref: r };
         if (!r.stream) items.push({ mode: "stream", rec });
+        if (!r.same) items.push({ mode: "same", rec });
         if (r.repeat === 1 && !d.replay_all) items.push({ mode: "all", rec });
       }
       if (items.length) tasks.push({ k, model, backend, attempt: d.attempt, items });
@@ -1025,7 +1116,7 @@ async function start(resumeSid) {
         for (const { mode, rec } of t.items) {
           if (S.stop) break;
           n++;
-          setStatus(`Проверка записей ${n} из ${nItems}: ${t.model.id} · ${t.backend} · ${mode === "stream" ? "как с камеры" : "все кадры"}`); setBar(0);
+          setStatus(`Проверка записей ${n} из ${nItems}: ${t.model.id} · ${t.backend} · ${MODE_RU[mode]}`); setBar(0);
           setBig("Можно отдыхать", `телефон проверяет записи: ${n} из ${nItems}`);
           // до 3 попыток: прогон, прерванный уходом вкладки в фон или сбоем сети, повторяется после возврата на вкладку
           let d = null, lastErr = null;
@@ -1040,7 +1131,8 @@ async function start(resumeSid) {
                 adapter = await setupAdapter(ctx, doc0, t.model, t.backend, { mode: "video", detInterval: DET_INTERVAL }, stepper.v, null);
                 coldStart = doc0.cold_start; modelInfo = doc0.model;
               }
-              const r = await replay({ ctx, adapter, base: { ...base0, model: modelInfo }, stepper, rec, mode, repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar });
+              const args = { ctx, adapter, base: { ...base0, model: modelInfo }, stepper, rec, mode, repeat: rec.repeat, liveRunId: rec.liveRunId, onProgress: setBar };
+              const r = mode === "same" ? await replaySame(args) : await replay(args);
               if (r.status === "invalid" && !S.stop) { lastErr = new Error(r.error); continue; }   // вкладку скрывали — повторить
               d = r;
               d.params.attempts = tryN;
@@ -1051,12 +1143,12 @@ async function start(resumeSid) {
             if (coldStart) { d.cold_start = coldStart; coldStart = null; }
             d.params.config_index = t.k; d.params.config_attempt = t.attempt;
             await send(d);
-            if (d.status === "ok") { if (mode === "stream") rec.ref.stream = d.run_id; else st.done[t.k].replay_all = d.run_id; }
+            if (d.status === "ok") { if (mode === "stream") rec.ref.stream = d.run_id; else if (mode === "same") rec.ref.same = d.run_id; else st.done[t.k].replay_all = d.run_id; }
           } else if (!S.stop) {
             d = segDoc(ctx, { ...base0, model: modelInfo || { id: t.model.id } }, mode === "stream" ? "speed" : "frames",
-              { condition: mode === "stream" ? "replay-stream" : "replay-all", repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt, attempts: 3 });
+              { condition: "replay-" + mode, repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt, attempts: 3 });
             d.status = "failed"; d.error = String(lastErr && lastErr.message || lastErr); await send(d);
-            S.errors.push(`${t.model.id} · ${t.backend}, ${mode === "stream" ? "как с камеры" : "все кадры"}: ${d.error}`);
+            S.errors.push(`${t.model.id} · ${t.backend}, ${MODE_RU[mode]}: ${d.error}`);
           }
         }
         if (adapter) adapter.dispose();
@@ -1067,7 +1159,7 @@ async function start(resumeSid) {
     }
     if (!S.stop) { setBig("Можно отдыхать", "замер нагрева в конце"); await heatProbe(ctx, "end"); }
     st.finished = list.every(({ model, k }) => !model || (st.done[k] && st.done[k].live &&
-      (st.done[k].recordings || []).every((r) => r.stream) &&
+      (st.done[k].recordings || []).every((r) => r.stream && r.same) &&
       (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
   } catch (e) {
     const msg = String(e && e.message || e);

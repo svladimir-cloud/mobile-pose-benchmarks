@@ -151,6 +151,7 @@
 | `live-norec` | `speed` | `camera` | камера, только модель |
 | `replay-stream` | `speed` | `recording` | запись по виртуальным часам (1а): кадр подаётся, когда модель освободилась; перемотка и декодирование в часы не входят |
 | `replay-all` | `frames` | `recording` | все кадры записи по порядку (1б) |
+| `replay-same` | `frames` | `recording` | ровно те кадры записи, которые модель обработала в живом подходе (`params.live_run_id`, `n_live_frames`); `frames[].live_i` — номер кадра в живом результате, `video_time_s` — фактическое время показанного кадра, `dev_ms` — отклонение от нужного (точность сопоставления ±1 кадр), `timing.match_dev_ms` |
 | `load` | — | — | модель не загрузилась (`status=failed`) |
 | `heat-probe` | `frames` | `recording` (тестовый ролик) | замер нагрева: та же модель на том же фрагменте тестового ролика, все кадры; `params.probe_phase` = `start` / `resume-start` / `after-live` / `end`, `params.battery` |
 

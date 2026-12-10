@@ -392,8 +392,8 @@ def rec_sessions() -> list[dict]:
         n_need = n_rep = 0
         for d in done.values():
             recs = d.get("recordings") or []
-            n_need += len(recs) + (1 if any(r.get("repeat") == 1 for r in recs) else 0)
-            n_rep += sum(1 for r in recs if r.get("stream")) + (1 if d.get("replay_all") else 0)
+            n_need += 2 * len(recs) + (1 if any(r.get("repeat") == 1 for r in recs) else 0)
+            n_rep += sum(1 for r in recs if r.get("stream")) + sum(1 for r in recs if r.get("same")) + (1 if d.get("replay_all") else 0)
         out.append({
             "session_id": st.get("session_id"), "label": (st.get("device") or {}).get("label"),
             "ua": (st.get("device") or {}).get("ua"), "created_at": st.get("created_at"), "updated_at": st.get("updated_at"),

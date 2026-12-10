@@ -11,8 +11,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tools/vendor.mjs tools/vendor.mjs
-COPY bench/web bench/web
-RUN node tools/vendor.mjs
+RUN node tools/vendor.mjs   # зависит только от package-lock.json: при изменении кода страницы не пересобирается
 
 # --- 2. веса браузерных моделей и детектора -> models/cache
 #   MODELS=pages (по умолчанию) — готовые файлы с GitHub Pages: только скачивание (~300 МБ), без PyTorch, хватает 1 ГБ ОЗУ;
@@ -36,16 +35,19 @@ RUN if [ "$MODELS" = "pages" ]; then \
     fi \
  && rm -rf models/cache/ref-* models/cache/*/*.pt
 
-# --- 3. итоговый образ: только сервер стенда (стандартная библиотека Python), страница, рантаймы, веса
+# --- 3. итоговый образ: только сервер стенда (стандартная библиотека Python), страница, рантаймы, веса.
+# Порядок слоёв — от редко меняющихся к часто меняющимся: при обновлении кода стенда пересобираются только
+# последние маленькие слои, а веса (~300 МБ) и рантаймы берутся из кэша, не копируясь заново.
 FROM ${REGISTRY}python:3.12-slim
 WORKDIR /app
-COPY bench bench
+COPY --from=models /src/models/cache models/cache
+COPY --from=vendor /src/bench/web/vendor bench/web/vendor
+# тестовый ролик основного теста
+COPY bench/media/ datasets/media/
+RUN mkdir -p results/raw logs
 COPY models/sources.json models/manifest.json models/
 COPY tools tools
-COPY --from=vendor /src/bench/web/vendor bench/web/vendor
-COPY --from=models /src/models/cache models/cache
-# тестовый ролик основного теста
-RUN mkdir -p datasets/media results/raw logs && cp bench/media/*.mp4 datasets/media/
+COPY bench bench
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8080
 # HTTPS даёт туннель или Caddy (docker-compose.yml); сам сервер — HTTP внутри сети контейнеров

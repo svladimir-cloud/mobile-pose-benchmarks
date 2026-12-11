@@ -12,7 +12,7 @@
 import { detectCapabilities, detectDevice, fallbackLabel, heapMb, readBattery } from "./caps.js";
 import { preferredBackends, setWasmThreads, wasmThreadsDefault, wasmThreadsLocked } from "./models.js";
 import { recordingFrameStats } from "./vstats.js";
-import { FRAME_TIMEOUT_MS, VideoSource, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
+import { FRAME_TIMEOUT_MS, VideoSource, cameraStream, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
 import { abs, newId, now, round, shuffle, sleep, srcSize, summarize } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
@@ -1009,12 +1009,20 @@ async function waitForPose(adapter, cam, label) {
 
 // Доступ к камере — до любых замеров: если его не дали, ничего не запускаем (иначе отказ обнаружится только
 // после замера нагрева). Разрешение сохраняется для сайта, дальше камера включается без вопросов.
-async function ensureCamera() {
+// Камера открывается один раз на весь живой этап и держится (между подходами и моделями дорожка только отключается):
+// Safari на iPhone при каждом новом getUserMedia снова спрашивает разрешение. Останавливается после всех подходов.
+async function ensureCamera(facing = FACING) {
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: FACING }, audio: false });
-    s.getTracks().forEach((t) => t.stop());
+    if (S.camStream && S.camFacing === facing && S.camStream.getVideoTracks().some((t) => t.readyState === "live")) return null;
+    releaseCamera();
+    S.camStream = await cameraStream(facing); S.camFacing = facing;
+    S.camStream.getVideoTracks().forEach((t) => { t.enabled = false; });
     return null;
   } catch (e) { return e || new Error("нет доступа к камере"); }
+}
+function releaseCamera() {
+  if (S.camStream) S.camStream.getTracks().forEach((t) => t.stop());
+  S.camStream = null;
 }
 
 // ---------------------------------------------------------------- проверка правильности GPU-бэкендов
@@ -1027,17 +1035,24 @@ const CHECK_T = SHORT ? [1.5, 2.5] : [3.5, 4.5, 5.5, 6.5, 7.5];
 const GPU_BACKENDS = new Set(["webgl", "webgpu", "gpu"]);
 const CPU_OF = { "mediapipe-tasks-vision": "cpu", tfjs: "wasm", "onnxruntime-web": "wasm" };
 const cpuRefCache = new Map();
+// кадр записи около t, действительно показанный видеоэлементом. Только перемотка остановленного видео в Safari (iOS)
+// кадр не отрисовывает — модель получала пустую картинку; поэтому перемотка чуть раньше и один шаг воспроизведения.
+async function frameAt(stepper, t) {
+  await stepper.seek(Math.max(0, t - 0.1));
+  const f = await stepper.next(0.5);
+  return f ? f.mediaTime : stepper.seekExact(t);
+}
 async function runOnCheckFrames(ctx, model, backend, blob) {
   const stepper = new FileStepper($("video2"));
   let adapter = null;
   try {
     await stepper.open(blob);
-    await stepper.seekExact(CHECK_T[0]);
+    await frameAt(stepper, CHECK_T[0]);
     const doc0 = baseDoc(ctx, model, backend, "frames");
     adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "image", detInterval: 1 }, stepper.v, null);
     const out = [];
     for (const t of CHECK_T) {
-      const vt = await stepper.seekExact(t);
+      const vt = await frameAt(stepper, t);
       adapter.reset();
       const r = await withTimeout(adapter.estimate(stepper.v, now()), FRAME_TIMEOUT_MS, "кадр");
       out.push({ t: round(vt, 3), kps: r.kps ? roundKps(r.kps) : null });
@@ -1079,7 +1094,8 @@ async function checkVideoBlob() {
 async function backendCheck(ctx, model, backend, k, st, label) {
   if (!GPU_BACKENDS.has(backend)) return true;
   st.checks = st.checks || {};
-  if (st.checks[k]) return st.checks[k].pass;
+  // проверка, не давшая результата (эталон не нашёл человека — так было в Safari до 12.12.2026), повторяется
+  if (st.checks[k] && !st.checks[k].inconclusive && st.checks[k].found_cpu !== 0) return st.checks[k].pass;
   const v = await checkVideoBlob();
   if (!v) return true;
   setBig("Проверка модели", `${label}: правильность на видеокарте (~20 с)`);
@@ -1091,9 +1107,12 @@ async function backendCheck(ctx, model, backend, k, st, label) {
     doc.model = structuredClone(gpu.model);
     const m = compareKps(ref.frames, gpu.frames);
     if (SHORT && QS.get("failcheck") === model.id) m.pass = false;   // только проверка стенда: имитация неверного результата
+    // эталон на процессоре не нашёл человека ни на одном кадре — сравнивать не с чем: конфигурацию не пропускаем, но отмечаем
+    if (!m.found_cpu) { m.pass = true; m.inconclusive = true; }
     Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: v.name });
     doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
-    if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
+    if (m.inconclusive) { doc.status = "failed"; doc.error = "проверка не дала результата: на процессоре человек не найден ни на одном кадре"; }
+    else if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
     st.checks[k] = { pass: m.pass, run_id: doc.run_id, ...m };
   } catch (e) {
     doc.status = "failed"; doc.error = "проверка не выполнилась: " + String(e && e.message || e);
@@ -1163,6 +1182,7 @@ async function start(resumeSid) {
     };
   }
   S.state = st;
+  if ((st.facing || FACING) !== S.camFacing) await ensureCamera(st.facing || FACING);   // продолжение сеанса с другой камерой
   const reps = st.repeats || REPEATS;
   // этап «меньше потоков»: только когда остальное сделано (иначе основные подходы шли бы не с тем числом потоков)
   const threadsOnly = !!st.finished && !pendingFallback(st) && pendingThreads(st).length > 0;
@@ -1187,7 +1207,7 @@ async function start(resumeSid) {
       setBig("Включаю камеру…", label);
       // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
       const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
-      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); }
+      try { await cam.open({ kind: "camera", facing: st.facing || FACING, stream: S.camFacing === (st.facing || FACING) ? S.camStream : null }); }
       catch (e) { throw new Error("камера не включилась: " + (e && e.name ? e.name + " " : "") + (e && e.message || e)); }
       finally { clearTimeout(ask); }
       $("stage").classList.remove("covered");
@@ -1334,10 +1354,12 @@ async function start(resumeSid) {
       say("Упражнения закончены. Спасибо! Дальше телефон работает сам, не блокируйте экран");
       $("stage").classList.add("covered");
       setBig("Можно отдыхать", "замер нагрева после упражнений");
-      await heatProbe(ctx, "after-live");
+      await heatProbe(ctx, "after-live");   // как и в начале — при открытой (отключённой) камере
+      releaseCamera();
       await checkpoint();
     }
     else if (!S.stop) {   // продолжение без подходов — только прогоны записей
+      releaseCamera();
       $("stage").classList.add("covered");
       say("Телефон проверяет записи. Не блокируйте экран");
     }
@@ -1431,6 +1453,7 @@ async function start(resumeSid) {
     await send(d);
   } finally {
     cam.close();
+    releaseCamera();
     await sendBatch();
     if (S.cfg.server) {
       S.uploaded = await checkpoint("Сохраняю на сервер");

@@ -21,20 +21,29 @@ export const DEFAULT_PARAMS = {
 };
 
 // ---------------------------------------------------------------- источники кадров
+export function cameraStream(facing) {
+  // без жёстких width/height: иначе браузер пережимает портретный кадр (урок lfk-bench)
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facing || "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+  });
+}
+const liveStream = (s) => !!s && s.getVideoTracks().some((t) => t.readyState === "live");
+
 export class VideoSource {
   constructor(video) { this.video = video; this.hasRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype; }
-  async open({ kind, url, facing, name }) {
+  // stream — уже открытый поток камеры, который держится весь сеанс (Safari на iPhone спрашивает разрешение на
+  // камеру при каждом новом getUserMedia); при close() его дорожки только отключаются, а не останавливаются
+  async open({ kind, url, facing, name, stream: shared }) {
     const v = this.video;
     this.kind = kind;
-    if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
+    this.detach();
     // очистить прежний источник: иначе до запуска камеры и после её остановки виден кадр тестового ролика
     v.pause(); v.removeAttribute("src"); v.load();
     if (kind === "camera") {
       // без жёстких width/height: иначе браузер пережимает портретный кадр (урок lfk-bench)
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: facing || "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
-      });
-      v.srcObject = stream;
+      this.shared = liveStream(shared) ? shared : null;
+      if (this.shared) this.shared.getVideoTracks().forEach((t) => { t.enabled = true; });
+      v.srcObject = this.shared || await cameraStream(facing);
       this.facing = facing || "user";
     } else {
       v.src = url.startsWith("blob:") ? url : abs(url); v.loop = true;
@@ -74,9 +83,17 @@ export class VideoSource {
       }
     });
   }
+  detach() {
+    const v = this.video;
+    if (v.srcObject) {
+      if (v.srcObject === this.shared) v.srcObject.getVideoTracks().forEach((t) => { t.enabled = false; });
+      else v.srcObject.getTracks().forEach((t) => t.stop());
+      v.srcObject = null;
+    }
+  }
   close() {
     const v = this.video;
-    if (v.srcObject) { v.srcObject.getTracks().forEach((t) => t.stop()); v.srcObject = null; }
+    this.detach();
     v.pause(); v.removeAttribute("src"); v.load();   // после теста элемент пустой (чёрный), кадров ролика не видно
   }
 }

@@ -73,7 +73,7 @@ async function deviceLabel(device) {
 
 function configs() {
   const want = QS.get("models")
-    ? QS.get("models").split(",").map((s) => { const [id, b] = s.split(":"); return [id, b ? [b] : null]; })
+    ? QS.get("models").split(",").map((s) => { const [id, ...bs] = s.split(":"); return [id, bs.length ? bs : null]; })   // id:основной[:запасной]
     : DEFAULT_CONFIGS;
   const out = [];
   for (const [id, backs] of want) {
@@ -81,9 +81,21 @@ function configs() {
     if (!m) continue;
     const ok = preferredBackends(m, S.caps);
     const b = (backs || ok).find((x) => ok.includes(x));
-    if (b) out.push({ model: m, backend: b });
+    if (b) out.push({ model: m, backend: b, alts: (backs || ok).filter((x) => ok.includes(x) && x !== b) });
   }
   return out;
+}
+// запасной бэкенд на процессоре для конфигурации, у которой видеокарта считает неверно (из списка конфигурации,
+// для старых сеансов без alts — из DEFAULT_CONFIGS)
+function cpuFallback(model, backend, alts) {
+  if (!model) return null;
+  let list = alts;
+  if (!list) {
+    const d = DEFAULT_CONFIGS.find(([id, backs]) => id === model.id && backs.includes(backend));
+    list = d ? d[1].filter((x) => x !== backend) : [];
+  }
+  const ok = preferredBackends(model, S.caps);
+  return list.find((x) => ok.includes(x) && !GPU_BACKENDS.has(x)) || null;
 }
 
 function estimateMin(n) {
@@ -1021,6 +1033,7 @@ async function backendCheck(ctx, model, backend, k, st, label) {
     const ref = cpuRefCache.get(model.id), gpu = await runOnCheckFrames(ctx, model, backend, v.blob);
     doc.model = structuredClone(gpu.model);
     const m = compareKps(ref.frames, gpu.frames);
+    if (SHORT && QS.get("failcheck") === model.id) m.pass = false;   // только проверка стенда: имитация неверного результата
     Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: v.name });
     doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
     if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
@@ -1030,7 +1043,6 @@ async function backendCheck(ctx, model, backend, k, st, label) {
     st.checks[k] = { pass: true, error: doc.error };   // проверка не удалась — конфигурацию не пропускаем
   }
   await send(doc);
-  if (!st.checks[k].pass) S.errors.push(`${model.id} · ${backend}: ${doc.error} — пропущена`);
   return st.checks[k].pass;
 }
 
@@ -1060,7 +1072,7 @@ async function start(resumeSid) {
   let list;
   if (st) {
     S.sessionId = st.session_id; S.seed = st.seed;
-    list = st.configs.map((c, k) => ({ model: S.cfg.models.find((m) => m.id === c.model && m.ready) || null, backend: c.backend, k }));
+    list = st.configs.map((c, k) => ({ model: S.cfg.models.find((m) => m.id === c.model && m.ready) || null, backend: c.backend, alts: c.alts || null, k }));
   } else {
     S.sessionId = newId("rec-"); S.seed = Math.floor(Math.random() * 1e6);
     list = shuffle(configs(), S.seed).map((x, k) => ({ ...x, k }));
@@ -1069,7 +1081,7 @@ async function start(resumeSid) {
       device: { label: device.user_label, ua: navigator.userAgent, platform: device.platform, platform_version: device.platform_version,
         browser: device.browser, browser_version: device.browser_version },
       repeats: REPEATS, short: SHORT, exercise: EX, facing: FACING,
-      configs: list.map((x) => ({ model: x.model.id, backend: x.backend })), done: {}, attempts: {}, finished: false,
+      configs: list.map((x) => ({ model: x.model.id, backend: x.backend, alts: x.alts })), done: {}, attempts: {}, finished: false,
     };
   }
   S.state = st;
@@ -1086,15 +1098,34 @@ async function start(resumeSid) {
     await checkpoint();
   }
   try {
-    for (const { model, backend, k } of list) {
+    for (const cfg of list) {
+      const { model, k } = cfg;
+      let backend = cfg.backend;
+      // переключить конфигурацию на процессорный бэкенд той же модели (видеокарта считает неверно)
+      const switchToCpu = async (why) => {
+        const alt = cpuFallback(model, backend, cfg.alts);
+        if (!alt) return false;
+        const from = backend;
+        backend = cfg.backend = alt;
+        st.configs[k] = { ...st.configs[k], backend: alt, fallback_from: from, fallback_reason: why };
+        S.errors.push(`${model.id}: на ${from} результат неверный (${(st.checks && st.checks[k] && st.checks[k].median_err) ?? "—"} отклонение) — переключено на ${alt}`);
+        say("Эта модель неверно считает на видеокарте, переключаю на процессор");
+        await checkpoint();
+        return true;
+      };
       if (S.stop) break;
+      // сеанс прошлой версии: конфигурация пропущена из-за неверного результата на видеокарте — переделать на процессоре
+      if (st.done[k] && st.done[k].failed === "wrong-output" && !st.configs[k].fallback_from && cpuFallback(model, backend, cfg.alts)) {
+        if (await switchToCpu("wrong-output")) delete st.done[k];
+      }
       if (st.done[k] && st.done[k].live) continue;   // уже сделано в прошлый раз
       const label = `Модель ${k + 1} из ${list.length}`;
       if (!model) { setStatus(`${label}: ${st.configs[k].model} недоступна — пропуск`); continue; }
-      if (!(await backendCheck(ctx, model, backend, k, st, label))) {   // на видеокарте считает неверно — без подходов
+      if (!(await backendCheck(ctx, model, backend, k, st, label)) && !(await switchToCpu("wrong-output"))) {   // неверно и нет процессорного варианта — без подходов
         const attempt = (st.attempts[k] || 0) + 1;
         st.attempts[k] = attempt;
         st.done[k] = { live: true, attempt, failed: "wrong-output", recordings: [], replay_all: null };
+        S.errors.push(`${model.id} · ${backend}: результат неверный, процессорного варианта нет — пропущена`);
         say("Эта модель на телефоне считает неверно, пропускаю");
         await checkpoint();
         continue;

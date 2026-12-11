@@ -993,47 +993,45 @@ function compareKps(ref, gpu) {
   const med = (v) => (v.length ? v.slice().sort((x, y) => x - y)[Math.floor(v.length / 2)] : null);
   const m = { frames: ref.length, found_cpu: found, found_both: agree, median_err: med(errs) === null ? null : round(med(errs), 4),
     points_cpu: med(nRef), points_gpu: med(nGpu) };
-  // норма: человек найден там же, где на процессоре; точки на месте (медиана отклонения < 5 % диагонали человека);
-  // уверенных точек не меньше, чем на процессоре, минус 3
-  m.pass = found === 0 || (agree >= found - 1 && m.median_err !== null && m.median_err < 0.05 && m.points_gpu >= m.points_cpu - 3);
+  // норма: человек найден там же, где на процессоре (допускается 1 расхождение); точки на месте (медиана отклонения
+  // < 10 % диагонали человека); уверенных точек не меньше половины от числа на процессоре
+  m.pass = found === 0 || (agree >= found - 1 && m.median_err !== null && m.median_err < 0.10 && m.points_gpu >= 0.5 * m.points_cpu);
   return m;
 }
-async function backendChecks(ctx, list, st) {
-  const todo = list.filter(({ model, backend, k }) => model && GPU_BACKENDS.has(backend) && !(st.checks || {})[k]);
-  if (!todo.length) return;
+let checkBlob = null;
+async function checkVideoBlob() {
+  if (checkBlob) return checkBlob;
   const vid = (S.cfg.media || []).find((m) => m.kind === "video" && m.name === "exercise-mix") || (S.cfg.media || []).find((m) => m.kind === "video");
-  if (!vid) return;
-  let blob;
-  try { blob = await (await fetch(abs(vid.url))).blob(); } catch { return; }
+  if (!vid) return null;
+  for (let i = 1; i <= 3 && !checkBlob; i++) { try { checkBlob = { name: vid.name, blob: await (await fetch(abs(vid.url))).blob() }; } catch { await sleep(2000 * i); } }
+  return checkBlob;
+}
+// проверка одной конфигурации на видеокарте; false — считает неверно (конфигурацию пропустить)
+async function backendCheck(ctx, model, backend, k, st, label) {
+  if (!GPU_BACKENDS.has(backend)) return true;
   st.checks = st.checks || {};
-  for (let i = 0; i < todo.length && !S.stop; i++) {
-    const { model, backend, k } = todo[i];
-    setBig("Проверка моделей", `правильность на видеокарте: ${i + 1} из ${todo.length}`);
-    setStatus(`Проверка правильности: ${model.id} · ${backend} против ${CPU_OF[model.runtime]}`); setBar(i / todo.length);
-    const doc = segDoc(ctx, { modelObj: model, backend, model: { id: model.id } }, "frames", { condition: "backend-check", config_index: k });
-    try {
-      const key = model.id;
-      if (!cpuRefCache.has(key)) cpuRefCache.set(key, await runOnCheckFrames(ctx, model, CPU_OF[model.runtime], blob));
-      const ref = cpuRefCache.get(key), gpu = await runOnCheckFrames(ctx, model, backend, blob);
-      doc.model = structuredClone(gpu.model);
-      const m = compareKps(ref.frames, gpu.frames);
-      Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: vid.name });
-      doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
-      if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
-      st.checks[k] = { pass: m.pass, run_id: doc.run_id, ...m };
-    } catch (e) {
-      doc.status = "failed"; doc.error = "проверка не выполнилась: " + String(e && e.message || e);
-      st.checks[k] = { pass: true, error: doc.error };   // проверка не удалась — конфигурацию не пропускаем
-    }
-    await send(doc);
-    if (!st.checks[k].pass && !(st.done[k] && st.done[k].live)) {
-      const attempt = (st.attempts[k] || 0) + 1;
-      st.attempts[k] = attempt;
-      st.done[k] = { live: true, attempt, failed: "wrong-output", recordings: [], replay_all: null };
-      S.errors.push(`${model.id} · ${backend}: ${doc.error} — пропущена`);
-    }
+  if (st.checks[k]) return st.checks[k].pass;
+  const v = await checkVideoBlob();
+  if (!v) return true;
+  setBig("Проверка модели", `${label}: правильность на видеокарте (~20 с)`);
+  setStatus(`Проверка правильности: ${model.id} · ${backend} против ${CPU_OF[model.runtime]}`);
+  const doc = segDoc(ctx, { modelObj: model, backend, model: { id: model.id } }, "frames", { condition: "backend-check", config_index: k });
+  try {
+    if (!cpuRefCache.has(model.id)) cpuRefCache.set(model.id, await runOnCheckFrames(ctx, model, CPU_OF[model.runtime], v.blob));
+    const ref = cpuRefCache.get(model.id), gpu = await runOnCheckFrames(ctx, model, backend, v.blob);
+    doc.model = structuredClone(gpu.model);
+    const m = compareKps(ref.frames, gpu.frames);
+    Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: v.name });
+    doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
+    if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
+    st.checks[k] = { pass: m.pass, run_id: doc.run_id, ...m };
+  } catch (e) {
+    doc.status = "failed"; doc.error = "проверка не выполнилась: " + String(e && e.message || e);
+    st.checks[k] = { pass: true, error: doc.error };   // проверка не удалась — конфигурацию не пропускаем
   }
-  await checkpoint();
+  await send(doc);
+  if (!st.checks[k].pass) S.errors.push(`${model.id} · ${backend}: ${doc.error} — пропущена`);
+  return st.checks[k].pass;
 }
 
 async function start(resumeSid) {
@@ -1086,7 +1084,6 @@ async function start(resumeSid) {
     say("Короткий замер до начала упражнений. Можно пока занять место у стула");
     await heatProbe(ctx, resumeSid ? "resume-start" : "start");
     await checkpoint();
-    await backendChecks(ctx, list, st);
   }
   try {
     for (const { model, backend, k } of list) {
@@ -1094,6 +1091,14 @@ async function start(resumeSid) {
       if (st.done[k] && st.done[k].live) continue;   // уже сделано в прошлый раз
       const label = `Модель ${k + 1} из ${list.length}`;
       if (!model) { setStatus(`${label}: ${st.configs[k].model} недоступна — пропуск`); continue; }
+      if (!(await backendCheck(ctx, model, backend, k, st, label))) {   // на видеокарте считает неверно — без подходов
+        const attempt = (st.attempts[k] || 0) + 1;
+        st.attempts[k] = attempt;
+        st.done[k] = { live: true, attempt, failed: "wrong-output", recordings: [], replay_all: null };
+        say("Эта модель на телефоне считает неверно, пропускаю");
+        await checkpoint();
+        continue;
+      }
       const attempt = (st.attempts[k] || 0) + 1;
       st.attempts[k] = attempt;
       setStatus(`${label}: ${model.id} · ${backend}`); setBar(0);

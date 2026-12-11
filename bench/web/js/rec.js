@@ -1236,6 +1236,18 @@ async function start(resumeSid) {
       let n = 0;
       for (const t of tasks) {
         if (S.stop) break;
+        // конфигурация на видеокарте без проверки правильности (подходы записаны до её появления): проверить сейчас;
+        // считает неверно — прогоны записей пропустить (время неверного счёта ни с чем не сравнить)
+        if (GPU_BACKENDS.has(t.backend) && !(await backendCheck(ctx, t.model, t.backend, t.k, st, `Модель ${t.k + 1}`))) {
+          for (const { mode, rec } of t.items) {
+            if (mode === "all") st.done[t.k].replay_all = "skipped-wrong-output"; else rec.ref[mode] = "skipped-wrong-output";
+          }
+          st.done[t.k].wrong_output = true;
+          S.errors.push(`${t.model.id} · ${t.backend}: результат неверный — прогоны записей пропущены`);
+          n += t.items.length;
+          await checkpoint();
+          continue;
+        }
         const base0 = { modelObj: t.model, backend: t.backend };
         let adapter = null, coldStart = null, modelInfo = null;
         for (const { mode, rec } of t.items) {

@@ -29,7 +29,7 @@ const DET_INTERVAL = 10;
 const MODE_RU = { stream: "как с камеры", same: "те же кадры", all: "все кадры" };
 const VIDEO_BPS = 2_500_000;
 const DEFAULT_CONFIGS = [
-  ["blazepose-lite", ["gpu"]], ["blazepose-full", ["cpu"]],
+  ["blazepose-lite", ["gpu", "cpu"]], ["blazepose-full", ["cpu"]],
   ["movenet-lightning", ["webgl"]], ["movenet-lightning", ["wasm"]],
   ["rtmpose-t", ["wasm"]], ["rtmpose-t", ["webgpu"]],
   ["yolo11n-pose-320", ["webgpu", "wasm"]],
@@ -87,7 +87,9 @@ function configs() {
 }
 // запасной бэкенд на процессоре для конфигурации, у которой видеокарта считает неверно (из списка конфигурации,
 // для старых сеансов без alts — из DEFAULT_CONFIGS)
-function cpuFallback(model, backend, alts) {
+// Не дублировать: если та же модель на этом процессорном бэкенде уже есть в сеансе отдельной конфигурацией
+// (RTMPose-t WASM, MoveNet WASM), запасной вариант не нужен.
+function cpuFallback(model, backend, alts, cfgs) {
   if (!model) return null;
   let list = alts;
   if (!list) {
@@ -95,7 +97,17 @@ function cpuFallback(model, backend, alts) {
     list = d ? d[1].filter((x) => x !== backend) : [];
   }
   const ok = preferredBackends(model, S.caps);
-  return list.find((x) => ok.includes(x) && !GPU_BACKENDS.has(x)) || null;
+  return list.find((x) => ok.includes(x) && !GPU_BACKENDS.has(x)
+    && !(cfgs || []).some((c) => c && c.model === model.id && c.backend === x)) || null;
+}
+// в завершённом сеансе есть конфигурация, пропущенная из-за неверного результата, которую можно переделать на процессоре
+function pendingFallback(st) {
+  return Object.entries(st.done || {}).some(([k, d]) => {
+    const c = (st.configs || [])[+k];
+    if (!c || d.failed !== "wrong-output" || c.fallback_from) return false;
+    const m = S.cfg.models.find((x) => x.id === c.model && x.ready);
+    return !!cpuFallback(m, c.backend, c.alts || null, st.configs);
+  });
 }
 
 function estimateMin(n) {
@@ -139,13 +151,22 @@ async function findResumable() {
   try {
     const r = await fetch(abs("api/rec/sessions"), { cache: "no-store" });
     const all = (await r.json()).sessions || [];
-    const mine = all.filter((x) => (!x.finished || x.n_all < x.n_need_all) && x.ua === navigator.userAgent)
-      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+    const mine = [];
+    for (const x of all.filter((y) => y.ua === navigator.userAgent).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))) {
+      if (!x.finished || x.n_all < x.n_need_all) { mine.push(x); continue; }
+      // завершённый сеанс, где модель пропущена из-за неверного результата на видеокарте и её можно переделать на процессоре
+      try {
+        const st = await (await fetch(abs(`media/recordings/${encodeURIComponent(x.session_id)}/state.json`), { cache: "no-store" })).json();
+        if (pendingFallback(st)) { x.fallback = true; mine.push(x); }
+      } catch { /* нет state */ }
+    }
     if (!mine.length) return;
     const x = mine[0];
     S.resumeSid = x.session_id;
     const when = x.updated_at ? new Date(x.updated_at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
-    $("resumeText").textContent = `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, проверка записей — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
+    $("resumeText").textContent = x.fallback
+      ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: модель, которая неверно считала на видеокарте, будет сделана на процессоре (4 подхода).`
+      : `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, проверка записей — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
     $("resumeBox").hidden = false;
     $("btnStart").textContent = "Начать новый сеанс";
     $("btnStart").classList.add("alt");
@@ -1103,7 +1124,7 @@ async function start(resumeSid) {
       let backend = cfg.backend;
       // переключить конфигурацию на процессорный бэкенд той же модели (видеокарта считает неверно)
       const switchToCpu = async (why) => {
-        const alt = cpuFallback(model, backend, cfg.alts);
+        const alt = cpuFallback(model, backend, cfg.alts, st.configs);
         if (!alt) return false;
         const from = backend;
         backend = cfg.backend = alt;
@@ -1115,7 +1136,7 @@ async function start(resumeSid) {
       };
       if (S.stop) break;
       // сеанс прошлой версии: конфигурация пропущена из-за неверного результата на видеокарте — переделать на процессоре
-      if (st.done[k] && st.done[k].failed === "wrong-output" && !st.configs[k].fallback_from && cpuFallback(model, backend, cfg.alts)) {
+      if (st.done[k] && st.done[k].failed === "wrong-output" && !st.configs[k].fallback_from && cpuFallback(model, backend, cfg.alts, st.configs)) {
         if (await switchToCpu("wrong-output")) delete st.done[k];
       }
       if (st.done[k] && st.done[k].live) continue;   // уже сделано в прошлый раз

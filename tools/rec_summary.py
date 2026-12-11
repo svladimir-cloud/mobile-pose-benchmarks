@@ -85,7 +85,7 @@ def session_report(folder):
         if accepted.get(k) is not None and p.get("config_attempt") not in (None, accepted.get(k)):
             continue
         m = d.get("model") or {}
-        key = (k, m.get("id"), m.get("backend_actual") or m.get("backend_requested"))
+        key = (k, m.get("id"), m.get("backend_actual") or m.get("backend_requested"), p.get("threads_test") or 0)
         cfg.setdefault(key, {}).setdefault(p.get("condition"), []).append(d)
     checks = {}
     for d in docs:
@@ -94,7 +94,7 @@ def session_report(folder):
             checks[p.get("config_index")] = d
     print(f"{'конфигурация':30} {'без зап.':>8} {'с зап.':>8} {'цена':>6} | {'по часам':>8} {'разн.':>6} | {'те же':>8} {'разн.':>6} | {'запись к/с':>10} {'офлайн':>7} | {'точек':>5} {'камера':>7} | проверка GPU")
     for key in sorted(cfg):
-        k, mid, be = key
+        k, mid, be, tt = key
         c = cfg[key]
         lat = lambda ds: mean([(x.get("timing") or {}).get("latency_ms", {}).get("p50") for x in ds])  # noqa: E731
         norec, rec = lat(c.get("live-norec", [])), lat(c.get("live-rec", []))
@@ -109,12 +109,18 @@ def session_report(folder):
             pairs += [(lf[f["live_i"]]["infer_ms"], f["infer_ms"]) for f in (x.get("frames") or []) if f.get("live_i") in lf]
         same_live, same_rep = med([a for a, _ in pairs]), med([b for _, b in pairs])
         rec_fps, off_fps = None, None
+        # частота кадров в видео за время замера (по меткам контейнера; есть с 11.12.2026), иначе — по «все кадры»
+        fs = [((x.get("params") or {}).get("recording") or {}).get("frame_stats") or {} for x in c.get("live-rec", [])]
+        live_rec_fps = mean([f.get("fps") for f in fs])
+        gap_max = max([f.get("gap_ms_max") for f in fs if f.get("gap_ms_max") is not None], default=None)
         for x in c.get("replay-all", []):
             t = x.get("timing") or {}
             seg = (x.get("params") or {}).get("segment_s")
             if seg and t.get("source_frames"):
                 rec_fps = t["source_frames"] / (seg[1] - seg[0])
             off_fps = t.get("offline_fps")
+        if live_rec_fps is not None:
+            rec_fps = live_rec_fps
         pts = mean([points_ok(x) for x in c.get("live-norec", []) + c.get("live-rec", [])])
         cam = mean([(x.get("timing") or {}).get("camera_fps_measured") for x in c.get("live-norec", []) + c.get("live-rec", [])])
         ch = checks.get(k)
@@ -123,15 +129,16 @@ def session_report(folder):
             m = (ch.get("params") or {}).get("check") or {}
             chs = ("ok" if ch.get("status") == "ok" else "НЕВЕРНО") + (f" (откл. {m.get('median_err')}, точек {m.get('points_gpu')}/{m.get('points_cpu')})" if m else f" ({(ch.get('error') or '')[:40]})")
         fb = ((state.get("configs") or [{}] * (k + 1))[k] or {}).get("fallback_from") if k < len(state.get("configs") or []) else None
-        name = f"{k + 1}. {mid} {be}" + (f" (было {fb})" if fb else "")
+        thr = mean([(x.get("model") or {}).get("threads") for x in c.get("live-norec", []) + c.get("live-rec", [])]) if be == "wasm" else None
+        name = f"{k + 1}. {mid} {be}" + (f"×{thr:.0f}" if thr else "") + (f" (было {fb})" if fb else "") + (" [потоки]" if tt else "")
         print(f"{name[:30]:30} {f1(norec):>8} {f1(rec):>8} {fp(pct(norec, rec)):>6} | {f1(stream):>8} {fp(pct(norec, stream)):>6} | "
-              f"{f1(same_rep):>8} {fp(pct(same_live, same_rep)):>6} | {f1(rec_fps):>10} {f1(off_fps):>7} | {f1(pts):>5} {f1(cam):>7} | {chs}")
+              f"{f1(same_rep):>8} {fp(pct(same_live, same_rep)):>6} | {f1(rec_fps):>5}{('/' + f1(gap_max, 0)) if gap_max is not None else '':>5} {f1(off_fps):>7} | {f1(pts):>5} {f1(cam):>7} | {chs}")
     probes = [d for d in docs if (d.get("params") or {}).get("condition") == "heat-probe" and d.get("status") == "ok"]
     if probes:
         rows = {}
         for d in sorted(probes, key=lambda x: x.get("created_at", "")):
             m = d.get("model") or {}
-            rows.setdefault(f"{m.get('id')} {m.get('backend_actual')}", []).append(f"{(d.get('params') or {}).get('probe_phase')} {f1((d.get('timing') or {}).get('latency_ms', {}).get('p50'))}")
+            rows.setdefault(f"{m.get('id')} {m.get('backend_actual')}" + (f"×{m.get('threads')}" if m.get("backend_actual") == "wasm" and m.get("threads") else ""), []).append(f"{(d.get('params') or {}).get('probe_phase')} {f1((d.get('timing') or {}).get('latency_ms', {}).get('p50'))}")
         print("нагрев (медиана мс):", " | ".join(f"{k}: " + ", ".join(v) for k, v in rows.items()))
     fails = [d for d in docs if d.get("status") not in ("ok", None) and (d.get("params") or {}).get("condition") not in ("backend-check",)]
     if fails:
@@ -148,7 +155,8 @@ def main() -> None:
     ap.add_argument("--session", default=None, help="только этот сеанс (rec-…)")
     a = ap.parse_args()
     print("Медиана времени на кадр, мс. «цена» — с записью против без записи; «по часам» и «те же» — запись против живой камеры"
-          " (для «те же» — покадрово на тех же кадрах). «запись к/с» — кадров в секунду в самой записи; «офлайн» — кадров в секунду"
+          " (для «те же» — покадрово на тех же кадрах). «запись к/с» — кадров в секунду в самой записи за время замера"
+          " / самая длинная пауза между кадрами, мс; «×N» — потоков WASM; «[потоки]» — проверка с меньшим числом потоков; «офлайн» — кадров в секунду"
           " при обработке всех кадров; «точек» — уверенных точек из 17 в живых подходах; «камера» — фактическая частота камеры.")
     for f in sorted(glob.glob(os.path.join(a.folder, "rec-*"))):
         if a.session and os.path.basename(f) != a.session:

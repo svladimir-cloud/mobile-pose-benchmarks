@@ -15,6 +15,19 @@ export const BACKENDS = {
 const DET_THR = 0.3;     // порог «человек найден» для детекторов RTMDet/RTMO (как score_thr rtmlib для RTMDet)
 const YOLO_THR = 0.25;   // conf по умолчанию в Ultralytics predict
 
+// Потоки WASM (ONNX Runtime, TF.js). Число задаётся один раз за жизнь страницы: оба движка читают его при первой
+// инициализации своего WASM-модуля, потом смена не действует — для другого числа нужна перезагрузка страницы.
+const WASM = { want: null, ort: null, tf: null };
+export function wasmThreadsDefault() { return self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1; }
+function wasmThreads() { return self.crossOriginIsolated ? Math.max(1, Math.min(WASM.want || 4, navigator.hardwareConcurrency || 1)) : 1; }
+export function setWasmThreads(n) { WASM.want = n || null; }
+// уже инициализированный движок с другим числом потоков (нужно перезагрузить страницу)
+export function wasmThreadsLocked(n) {
+  if (!self.crossOriginIsolated) return false;
+  const want = n ? Math.max(1, Math.min(n, navigator.hardwareConcurrency || 1)) : wasmThreadsDefault();
+  return (WASM.ort != null && WASM.ort !== want) || (WASM.tf != null && WASM.tf !== want);
+}
+
 export function preferredBackends(model, caps) {
   const all = BACKENDS[model.runtime] || [];
   return all.filter((b) => (b !== "webgpu" || (caps.webgpu && !caps.webgpu_fallback)) && (b !== "webgl" && b !== "gpu" || caps.webgl2));
@@ -97,10 +110,11 @@ async function createMoveNet(model, backend, opts, loader) {
   let off = 0;
   for (const p of parts) { weightData.set(p, off); off += p.byteLength; }
   const t0 = now();
-  if (backend === "wasm" && tf.wasm.setThreadsCount && self.crossOriginIsolated) {
-    tf.wasm.setThreadsCount(Math.min(4, navigator.hardwareConcurrency || 1));
+  if (backend === "wasm" && tf.wasm.setThreadsCount && self.crossOriginIsolated && WASM.tf == null) {
+    tf.wasm.setThreadsCount(wasmThreads());
   }
   const ok = await tf.setBackend(backend);
+  if (backend === "wasm" && ok && WASM.tf == null) WASM.tf = self.crossOriginIsolated ? wasmThreads() : 1;
   if (!ok) throw new Error("TF.js: бэкенд недоступен: " + backend);
   await tf.ready();
   const handler = tf.io.fromMemory({
@@ -140,7 +154,7 @@ export async function getOrt() {
     const env = ortModule.env;
     env.wasm.wasmPaths = abs("vendor/ort/");
     // многопоточность доступна только при crossOriginIsolated (заголовки COOP/COEP сервера)
-    env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    env.wasm.numThreads = wasmThreads();
     env.wasm.proxy = false;
     env.logLevel = "error";
   }
@@ -149,6 +163,7 @@ export async function getOrt() {
 
 async function ortSession(buf, backend) {
   const ort = await getOrt();
+  if (WASM.ort == null) { ort.env.wasm.numThreads = wasmThreads(); WASM.ort = ort.env.wasm.numThreads; }   // WASM-модуль ORT общий для всех бэкендов
   return ort.InferenceSession.create(buf, { executionProviders: [backend], graphOptimizationLevel: "all" });
 }
 

@@ -8,8 +8,10 @@
 // В конце (человек уже не нужен) — все кадры первой записи каждой конфигурации (1б).
 // Параметры адресной строки (необязательно): rep=1..4 (повторов пары, по умолчанию 2), facing=environment,
 // models=id:backend,id:backend…, short=1 (короткие отрезки — только проверка стенда), env=…, label=…
+// threads=N (весь сеанс с N потоками WASM), tthreads=N (потоков в проверке «меньше потоков», по умолчанию 2)
 import { detectCapabilities, detectDevice, fallbackLabel, heapMb, readBattery } from "./caps.js";
-import { preferredBackends } from "./models.js";
+import { preferredBackends, setWasmThreads, wasmThreadsDefault, wasmThreadsLocked } from "./models.js";
+import { recordingFrameStats } from "./vstats.js";
 import { FRAME_TIMEOUT_MS, VideoSource, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
 import { abs, newId, now, round, shuffle, sleep, srcSize, summarize } from "./util.js";
 
@@ -28,6 +30,12 @@ const ALL_FRAMES_MAX_S = SHORT ? 120 : 15 * 60;
 const DET_INTERVAL = 10;
 const MODE_RU = { stream: "как с камеры", same: "те же кадры", all: "все кадры" };
 const VIDEO_BPS = 2_500_000;
+// Прерывистая запись: кадров в секунду в самом видео меньше REC_FPS_MIN_FRAC от частоты камеры. Для моделей на WASM
+// (ONNX Runtime, TF.js) это повод проверить меньшее число потоков (THREADS_TEST): потоки модели отнимают ядра
+// у кодировщика видео. Число потоков меняется только перезагрузкой страницы, поэтому проверка — отдельным этапом.
+const REC_FPS_MIN_FRAC = 0.8;
+const THREADS_TEST = Math.max(1, parseInt(QS.get("tthreads") || "2", 10) || 2);
+const THREADS_MANUAL = parseInt(QS.get("threads") || "", 10) || null;   // threads=N — весь сеанс с N потоками WASM
 const DEFAULT_CONFIGS = [
   ["blazepose-lite", ["gpu", "cpu"]], ["blazepose-full", ["cpu"]],
   ["movenet-lightning", ["webgl"]], ["movenet-lightning", ["wasm"]],
@@ -100,6 +108,26 @@ function cpuFallback(model, backend, alts, cfgs) {
   return list.find((x) => ok.includes(x) && !GPU_BACKENDS.has(x)
     && !(cfgs || []).some((c) => c && c.model === model.id && c.backend === x)) || null;
 }
+// модель на WASM с настраиваемым числом потоков, и потоков сейчас больше, чем в проверке
+function threadable(model, backend) {
+  return !!model && backend === "wasm" && (model.runtime === "tfjs" || model.runtime === "onnxruntime-web") && wasmThreadsDefault() > THREADS_TEST;
+}
+function lowRecFps(info) {
+  const fs = info && info.frame_stats;
+  return !!fs && fs.fps != null && fs.fps < REC_FPS_MIN_FRAC * (info.fps || 30);
+}
+function noteChoppy(st, k, model, backend, info) {
+  const forced = SHORT && QS.get("forcechoppy") === model.id;   // только проверка стенда: имитация прерывистой записи
+  if (st.wasm_threads || !threadable(model, backend) || !(lowRecFps(info) || forced)) return;
+  const tt = st.threads_test = st.threads_test || { threads: THREADS_TEST, configs: {} };
+  const c = tt.configs[k] = tt.configs[k] || { model: model.id, backend, done: false, rec_fps: [] };
+  c.rec_fps.push(info.frame_stats.fps);
+}
+// осталась проверка «меньше потоков»: номера конфигураций
+function pendingThreads(st) {
+  const tt = st && st.threads_test;
+  return tt ? Object.entries(tt.configs || {}).filter(([, c]) => !c.done).map(([k]) => +k) : [];
+}
 // в завершённом сеансе есть конфигурация, пропущенная из-за неверного результата, которую можно переделать на процессоре
 function pendingFallback(st) {
   return Object.entries(st.done || {}).some(([k, d]) => {
@@ -134,6 +162,7 @@ async function init() {
   for (const id of ["btnDelVideos", "btnDelOldVideos"]) $(id).onclick = deleteVideos;
   renderVideos();
   $("btnResults").onclick = downloadResults;
+  $("btnMore").onclick = () => location.reload();   // число потоков WASM меняется только с новой страницей
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && S.running) S.hidden = true;
     if (!document.hidden && S.running) acquireWakeLock();
@@ -158,6 +187,7 @@ async function findResumable() {
       try {
         const st = await (await fetch(abs(`media/recordings/${encodeURIComponent(x.session_id)}/state.json`), { cache: "no-store" })).json();
         if (pendingFallback(st)) { x.fallback = true; mine.push(x); }
+        else if (pendingThreads(st).length) { x.threads = pendingThreads(st).length; x.tthreads = st.threads_test.threads; mine.push(x); }
       } catch { /* нет state */ }
     }
     if (!mine.length) return;
@@ -166,8 +196,11 @@ async function findResumable() {
     const when = x.updated_at ? new Date(x.updated_at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
     $("resumeText").textContent = x.fallback
       ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: модель, которая неверно считала на видеокарте, будет сделана на процессоре (4 подхода).`
+      : x.threads
+      ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: видео записывалось рывками — проверка тех же моделей с ${x.tthreads} потоками процессора (${x.threads} мод. × 2 подхода, ≈ ${2 * x.threads + 1} мин).`
       : `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, проверка записей — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
     $("resumeBox").hidden = false;
+    try { if (sessionStorage.getItem("mpb.reloadHint")) { sessionStorage.removeItem("mpb.reloadHint"); $("plan").textContent = "Страница перезапущена для смены числа потоков — нажмите «Продолжить»"; } } catch { /* нет */ }
     $("btnStart").textContent = "Начать новый сеанс";
     $("btnStart").classList.add("alt");
   } catch { /* нет связи — просто новый сеанс */ }
@@ -428,6 +461,9 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
   if (recorder) {
     blob = await recorder.stop();
     doc.params.recording = { ...recorder.info(blob.size), offset_s: round((start - recorder.t0) / 1000, 3), duration_s: round(dur, 3) };
+    // кадры в самом видео за время замера (по меткам времени контейнера, без декодирования): рывки записи
+    const off = (start - recorder.t0) / 1000;
+    doc.params.recording.frame_stats = await recordingFrameStats(blob, off, off + dur, recorder.settings.fps || 30);
   }
   const ls = summarize(lat), es = summarize(e2e);
   const fps = doc.source.fps;
@@ -1067,6 +1103,26 @@ async function backendCheck(ctx, model, backend, k, st, label) {
   return st.checks[k].pass;
 }
 
+// Для сеансов, записанных до подсчёта частоты кадров видео: скачать записи моделей на WASM и посчитать
+// (только разбор контейнера, без декодирования). Прерывистые — в проверку «меньше потоков».
+async function backfillRecFps(st) {
+  for (const [k, d] of Object.entries(st.done || {})) {
+    const c = st.configs[+k] || {}, model = S.cfg.models.find((m) => m.id === c.model && m.ready);
+    if (!threadable(model, c.backend) || !d.live) continue;
+    for (const r of d.recordings || []) {
+      if (!r.info || r.info.frame_stats || S.stop) continue;
+      setBig("Подготовка", "проверяю частоту кадров прошлых записей");
+      try {
+        const blob = await recordingBlob(r.file);
+        r.info.frame_stats = await recordingFrameStats(blob, r.info.offset_s || 0, (r.info.offset_s || 0) + (r.info.duration_s || MEASURE_S), r.info.fps || 30);
+        r.info.frame_stats.backfilled = true;
+        await store.del(r.file);
+        noteChoppy(st, +k, model, c.backend, r.info);
+      } catch (e) { S.errors.push(`частота кадров записи ${r.file}: ${e && e.message || e}`); }
+    }
+  }
+}
+
 async function start(resumeSid) {
   if (S.running) return;
   S.running = true; S.stop = false;
@@ -1103,15 +1159,97 @@ async function start(resumeSid) {
         browser: device.browser, browser_version: device.browser_version },
       repeats: REPEATS, short: SHORT, exercise: EX, facing: FACING,
       configs: list.map((x) => ({ model: x.model.id, backend: x.backend, alts: x.alts })), done: {}, attempts: {}, finished: false,
+      wasm_threads: THREADS_MANUAL || undefined,
     };
   }
   S.state = st;
   const reps = st.repeats || REPEATS;
+  // этап «меньше потоков»: только когда остальное сделано (иначе основные подходы шли бы не с тем числом потоков)
+  const threadsOnly = !!st.finished && !pendingFallback(st) && pendingThreads(st).length > 0;
+  const wantThreads = threadsOnly ? st.threads_test.threads : st.wasm_threads || null;
+  if (wasmThreadsLocked(wantThreads)) {   // движки уже запущены на этой странице с другим числом потоков
+    S.running = false;
+    try { sessionStorage.setItem("mpb.reloadHint", "1"); } catch { /* нет */ }
+    location.reload();
+    return;
+  }
+  setWasmThreads(wantThreads);
   const recOk = typeof MediaRecorder !== "undefined";
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch { /* нет */ }   // чтобы браузер не стёр записи
   await checkpoint();   // state.json нового сеанса — сразу на сервер
   const cam = new VideoSource($("video"));
   let firstDone = false;
+  // живые подходы одной конфигурации: камера, модель, подходы по списку order ([условие, повтор]).
+  // threadsTest — число потоков WASM при проверке «меньше потоков» (в имени файла и params.threads_test)
+  const runSets = async ({ model, backend, k, label, order, attempt, threadsTest = null }) => {
+      setStatus(`${label}: ${model.id} · ${backend}`); setBar(0);
+      // камера и модель
+      setBig("Включаю камеру…", label);
+      // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
+      const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
+      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); }
+      catch (e) { throw new Error("камера не включилась: " + (e && e.name ? e.name + " " : "") + (e && e.message || e)); }
+      finally { clearTimeout(ask); }
+      $("stage").classList.remove("covered");
+      setBig("Загружаю модель…", label);
+      const doc0 = baseDoc(ctx, model, backend, "speed");
+      let adapter;
+      try {
+        adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "video", detInterval: DET_INTERVAL }, cam.video,
+          { download: (got, total) => setBig(`Загружаю модель ${total ? Math.round(100 * got / total) + " %" : ""}`, label) });
+      } catch (e) {
+        doc0.status = "failed"; doc0.error = String(e && e.message || e);
+        doc0.params = { protocol: "rec-v1", session_id: S.sessionId, condition: "load", config_index: k, config_attempt: attempt };
+        if (threadsTest) doc0.params.threads_test = threadsTest;
+        await send(doc0); cam.close();
+        return { failed: "load" };
+      }
+      const base = { modelObj: model, backend, model: doc0.model };
+      if (!firstDone) {
+        firstDone = true;
+        say("Сядьте на стул вполоборота к телефону, руки скрестите на груди. Нужно, чтобы было видно всё тело");
+        await waitForPose(adapter, cam, label);
+        await countdown(EX.first, "Сядьте на стул", "вполоборота к телефону, руки на груди");
+      }
+      const pending = [];
+      for (let j = 0; j < order.length && !S.stop; j++) {
+        const [cond0, rep] = order[j];
+        const cond = cond0 === "live-rec" && !recOk ? "live-norec" : cond0;   // нет MediaRecorder — только без записи
+        let doc, blob;
+        try { ({ doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label })); }
+        catch (e) {
+          // подход не получился (например, запись не запустилась) — фиксируем ошибку и идём дальше
+          const msg = String(e && e.message || e);
+          S.errors.push(`${model.id} · ${backend}, подход ${j + 1} (${cond}): ${msg}`);
+          doc = segDoc(ctx, base, "speed", { condition: cond, repeat: rep, recording: null });
+          doc.status = "failed"; doc.error = msg; doc.source = cam.info(); blob = null;
+          setBig("Ошибка подхода", msg.slice(0, 80));
+          await sleep(2000);
+        }
+        doc.params.config_index = k; doc.params.order_in_config = j; doc.params.config_attempt = attempt;
+        if (threadsTest) doc.params.threads_test = threadsTest;
+        if (j === 0) doc.cold_start = doc0.cold_start;
+        // имя файла записи — в результате подхода и всех прогонов этой записи (связь «видео ↔ результаты»)
+        const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}${threadsTest ? `_t${threadsTest}` : ""}_r${rep}${attempt > 1 ? `_a${attempt}` : ""}`;
+        const file = doc.params.recording ? `${name}.${extOf(doc.params.recording.mime)}` : null;
+        if (file) doc.params.recording.file = file;
+        await send(doc);
+        // запись прерывистая (тяжёлая модель на процессоре мешает кодировщику) — проверить с меньшим числом потоков
+        if (!threadsTest && doc.status === "ok" && doc.params.recording) noteChoppy(st, k, model, backend, doc.params.recording);
+        if (blob && blob.size && doc.status === "ok") {
+          await store.put(file, blob);
+          const rec = { name, file, info: doc.params.recording, cfgIndex: k, repeat: rep, base, liveRunId: doc.run_id };
+          pending.push(rec);
+          S.videos.push({ name, file });
+        }
+        if (j < order.length - 1 && !S.stop) { say("Отдых"); await countdown(EX.rest, "Отдых", label); }
+      }
+      cam.close();
+      adapter.dispose();
+      return { pending, threads: doc0.model.threads };
+  };
+  // старый сеанс: частота кадров в уже записанных видео моделей на WASM — посчитать по файлам с сервера
+  if (resumeSid && !threadsOnly && !S.stop) await backfillRecFps(st);
   if (!S.stop) {
     setBig("Замер нагрева", "до начала упражнений, ~1 мин — можно занять место у стула");
     say("Короткий замер до начала упражнений. Можно пока занять место у стула");
@@ -1153,77 +1291,42 @@ async function start(resumeSid) {
       }
       const attempt = (st.attempts[k] || 0) + 1;
       st.attempts[k] = attempt;
-      setStatus(`${label}: ${model.id} · ${backend}`); setBar(0);
-      // камера и модель
-      setBig("Включаю камеру…", label);
-      // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
-      const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
-      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); }
-      catch (e) { throw new Error("камера не включилась: " + (e && e.name ? e.name + " " : "") + (e && e.message || e)); }
-      finally { clearTimeout(ask); }
-      $("stage").classList.remove("covered");
-      setBig("Загружаю модель…", label);
-      const doc0 = baseDoc(ctx, model, backend, "speed");
-      let adapter;
-      try {
-        adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "video", detInterval: DET_INTERVAL }, cam.video,
-          { download: (got, total) => setBig(`Загружаю модель ${total ? Math.round(100 * got / total) + " %" : ""}`, label) });
-      } catch (e) {
-        doc0.status = "failed"; doc0.error = String(e && e.message || e);
-        doc0.params = { protocol: "rec-v1", session_id: S.sessionId, condition: "load", config_index: k, config_attempt: attempt };
-        await send(doc0); cam.close();
-        st.done[k] = { live: true, attempt, failed: "load", recordings: [], replay_all: null };
-        await checkpoint();
-        continue;
-      }
-      const base = { modelObj: model, backend, model: doc0.model };
-      if (!firstDone) {
-        firstDone = true;
-        say("Сядьте на стул вполоборота к телефону, руки скрестите на груди. Нужно, чтобы было видно всё тело");
-        await waitForPose(adapter, cam, label);
-        await countdown(EX.first, "Сядьте на стул", "вполоборота к телефону, руки на груди");
-      }
-      // живые подходы ABBA (что первое — по номеру конфигурации в сохранённом порядке)
       const A = k % 2 === 0 ? "live-rec" : "live-norec", B = A === "live-rec" ? "live-norec" : "live-rec";
       const order = [];
       for (let r = 1; r <= reps; r++) order.push(...(r % 2 ? [[A, r], [B, r]] : [[B, r], [A, r]]));
-      const pending = [];
-      for (let j = 0; j < order.length && !S.stop; j++) {
-        const [cond0, rep] = order[j];
-        const cond = cond0 === "live-rec" && !recOk ? "live-norec" : cond0;   // нет MediaRecorder — только без записи
-        let doc, blob;
-        try { ({ doc, blob } = await liveSet({ ctx, cam, adapter, base, cond, repeat: rep, label })); }
-        catch (e) {
-          // подход не получился (например, запись не запустилась) — фиксируем ошибку и идём дальше
-          const msg = String(e && e.message || e);
-          S.errors.push(`${model.id} · ${backend}, подход ${j + 1} (${cond}): ${msg}`);
-          doc = segDoc(ctx, base, "speed", { condition: cond, repeat: rep, recording: null });
-          doc.status = "failed"; doc.error = msg; doc.source = cam.info(); blob = null;
-          setBig("Ошибка подхода", msg.slice(0, 80));
-          await sleep(2000);
-        }
-        doc.params.config_index = k; doc.params.order_in_config = j; doc.params.config_attempt = attempt;
-        if (j === 0) doc.cold_start = doc0.cold_start;
-        // имя файла записи — в результате подхода и всех прогонов этой записи (связь «видео ↔ результаты»)
-        const name = `${S.sessionId}_${k + 1}_${model.id}_${backend}_r${rep}${attempt > 1 ? `_a${attempt}` : ""}`;
-        const file = doc.params.recording ? `${name}.${extOf(doc.params.recording.mime)}` : null;
-        if (file) doc.params.recording.file = file;
-        await send(doc);
-        if (blob && blob.size && doc.status === "ok") {
-          await store.put(file, blob);
-          const rec = { name, file, info: doc.params.recording, cfgIndex: k, repeat: rep, base, liveRunId: doc.run_id };
-          pending.push(rec);
-          S.videos.push({ name, file });
-        }
-        if (j < order.length - 1 && !S.stop) { say("Отдых"); await countdown(EX.rest, "Отдых", label); }
+      const res = await runSets({ model, backend, k, label, order, attempt });
+      if (res.failed) {
+        st.done[k] = { live: true, attempt, failed: res.failed, recordings: [], replay_all: null };
+        await checkpoint();
+        continue;
       }
-      cam.close();
-      adapter.dispose();
       // конфигурация засчитана, только если её не прервали; прерванная при продолжении повторяется целиком
       if (!S.stop) st.done[k] = { live: true, attempt, replay_all: null,
-        recordings: pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId, stream: null })) };
+        recordings: res.pending.map((r) => ({ file: r.file, repeat: r.repeat, info: r.info, live_run_id: r.liveRunId, stream: null })) };
       setBig("Отдыхайте", "");
       await checkpoint("Сохраняю на сервер");   // видео — на сервер и из браузера (для прогонов в конце скачиваются обратно по одной модели)
+    }
+    // Проверка «меньше потоков» (видео записывалось рывками): те же модели, подходы с записью и без
+    if (threadsOnly && !S.stop) {
+      const tt = st.threads_test, ks = pendingThreads(st);
+      for (const k of ks) {
+        if (S.stop) break;
+        const c = tt.configs[k], model = S.cfg.models.find((m) => m.id === c.model && m.ready);
+        const label = `Потоки: модель ${ks.indexOf(k) + 1} из ${ks.length}`;
+        if (!model) { c.done = "unavailable"; continue; }
+        const A = k % 2 === 0 ? "live-rec" : "live-norec", B = A === "live-rec" ? "live-norec" : "live-rec";
+        const res = await runSets({ model, backend: c.backend, k, label, order: [[A, 1], [B, 1]],
+          attempt: (st.done[k] && st.done[k].attempt) || 1, threadsTest: tt.threads });
+        if (S.stop) break;
+        c.done = res.failed ? `failed-${res.failed}` : true;
+        if (!res.failed) {
+          c.threads_actual = res.threads;
+          c.recordings = res.pending.map((r) => ({ file: r.file, live_run_id: r.liveRunId, frame_stats: r.info.frame_stats || null }));
+        }
+        setBig("Отдыхайте", "");
+        await checkpoint("Сохраняю на сервер");
+        for (const r of res.pending || []) if (uploadedVideos.has(r.file)) await store.del(r.file);
+      }
     }
     // Прогоны записей — после всех подходов, без человека (включая конфигурации прошлых запусков):
     // по каждой конфигурации — все её записи по виртуальным часам (1а), затем все кадры первой записи (1б).
@@ -1350,6 +1453,12 @@ async function finish() {
   if (S.cfg.server && S.state) {
     $("doneText").textContent += S.uploaded ? " Видео и результаты сохранены на сервере ✓" : " Часть данных не сохранилась на сервере — нажмите «Сохранить архив».";
     if (!S.state.finished) $("doneText").textContent += " Сеанс не завершён: откройте страницу снова — можно продолжить с места остановки.";
+    const nt = pendingThreads(S.state).length;
+    if (S.state.finished && nt && !S.stop) {
+      $("doneText").textContent += ` Видео записывалось рывками у ${nt} мод. на процессоре — осталась проверка с ${S.state.threads_test.threads} потоками`
+        + ` (${nt} × 2 подхода, ≈ ${2 * nt + 1} мин, снова с упражнением). Нажмите «Продолжить», когда будете готовы.`;
+      $("btnMore").hidden = false;
+    }
   }
   if (S.errors.length) $("doneText").textContent += " Ошибки: " + S.errors.join(" | ");
   $("btnResults").hidden = !S.unsent;

@@ -12,7 +12,7 @@
 import { detectCapabilities, detectDevice, fallbackLabel, heapMb, readBattery } from "./caps.js";
 import { preferredBackends, setWasmThreads, wasmThreadsDefault, wasmThreadsLocked } from "./models.js";
 import { recordingFrameStats } from "./vstats.js";
-import { FRAME_TIMEOUT_MS, VideoSource, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
+import { FRAME_TIMEOUT_MS, VideoSource, cameraStream, baseDoc, drawSkeleton, eventTracker, roundKps, setupAdapter, withTimeout } from "./runner.js";
 import { abs, newId, now, round, shuffle, sleep, srcSize, summarize } from "./util.js";
 
 const $ = (id) => document.getElementById(id);
@@ -1009,12 +1009,20 @@ async function waitForPose(adapter, cam, label) {
 
 // Доступ к камере — до любых замеров: если его не дали, ничего не запускаем (иначе отказ обнаружится только
 // после замера нагрева). Разрешение сохраняется для сайта, дальше камера включается без вопросов.
-async function ensureCamera() {
+// Камера открывается один раз на весь живой этап и держится (между подходами и моделями дорожка только отключается):
+// Safari на iPhone при каждом новом getUserMedia снова спрашивает разрешение. Останавливается после всех подходов.
+async function ensureCamera(facing = FACING) {
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: FACING }, audio: false });
-    s.getTracks().forEach((t) => t.stop());
+    if (S.camStream && S.camFacing === facing && S.camStream.getVideoTracks().some((t) => t.readyState === "live")) return null;
+    releaseCamera();
+    S.camStream = await cameraStream(facing); S.camFacing = facing;
+    S.camStream.getVideoTracks().forEach((t) => { t.enabled = false; });
     return null;
   } catch (e) { return e || new Error("нет доступа к камере"); }
+}
+function releaseCamera() {
+  if (S.camStream) S.camStream.getTracks().forEach((t) => t.stop());
+  S.camStream = null;
 }
 
 // ---------------------------------------------------------------- проверка правильности GPU-бэкендов
@@ -1174,6 +1182,7 @@ async function start(resumeSid) {
     };
   }
   S.state = st;
+  if ((st.facing || FACING) !== S.camFacing) await ensureCamera(st.facing || FACING);   // продолжение сеанса с другой камерой
   const reps = st.repeats || REPEATS;
   // этап «меньше потоков»: только когда остальное сделано (иначе основные подходы шли бы не с тем числом потоков)
   const threadsOnly = !!st.finished && !pendingFallback(st) && pendingThreads(st).length > 0;
@@ -1198,7 +1207,7 @@ async function start(resumeSid) {
       setBig("Включаю камеру…", label);
       // если браузер снова спросит разрешение на камеру — подсказать голосом (человек может стоять далеко)
       const ask = setTimeout(() => { say("Разрешите доступ к камере на телефоне"); setBig("Разрешите доступ к камере", label); }, 3000);
-      try { await cam.open({ kind: "camera", facing: st.facing || FACING }); }
+      try { await cam.open({ kind: "camera", facing: st.facing || FACING, stream: S.camFacing === (st.facing || FACING) ? S.camStream : null }); }
       catch (e) { throw new Error("камера не включилась: " + (e && e.name ? e.name + " " : "") + (e && e.message || e)); }
       finally { clearTimeout(ask); }
       $("stage").classList.remove("covered");
@@ -1345,10 +1354,12 @@ async function start(resumeSid) {
       say("Упражнения закончены. Спасибо! Дальше телефон работает сам, не блокируйте экран");
       $("stage").classList.add("covered");
       setBig("Можно отдыхать", "замер нагрева после упражнений");
-      await heatProbe(ctx, "after-live");
+      await heatProbe(ctx, "after-live");   // как и в начале — при открытой (отключённой) камере
+      releaseCamera();
       await checkpoint();
     }
     else if (!S.stop) {   // продолжение без подходов — только прогоны записей
+      releaseCamera();
       $("stage").classList.add("covered");
       say("Телефон проверяет записи. Не блокируйте экран");
     }
@@ -1442,6 +1453,7 @@ async function start(resumeSid) {
     await send(d);
   } finally {
     cam.close();
+    releaseCamera();
     await sendBatch();
     if (S.cfg.server) {
       S.uploaded = await checkpoint("Сохраняю на сервер");

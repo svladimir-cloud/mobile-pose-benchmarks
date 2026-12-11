@@ -1052,12 +1052,15 @@ async function runOnCheckFrames(ctx, model, backend, blob) {
     adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "image", detInterval: 1 }, stepper.v, null);
     const out = [];
     for (const t of CHECK_T) {
+      const t0 = now();
       const vt = await frameAt(stepper, t);
       adapter.reset();
+      const t1 = now();
       const r = await withTimeout(adapter.estimate(stepper.v, now()), FRAME_TIMEOUT_MS, "кадр");
-      out.push({ t: round(vt, 3), kps: r.kps ? roundKps(r.kps) : null });
+      // время на получение кадра и на счёт — чтобы видеть, что тормозит проверку (видео или модель)
+      out.push({ t: round(vt, 3), kps: r.kps ? roundKps(r.kps) : null, seek_ms: round(t1 - t0, 1), infer_ms: round(now() - t1, 1) });
     }
-    return { frames: out, model: doc0.model };
+    return { frames: out, model: doc0.model, cold_start: doc0.cold_start };
   } finally { if (adapter) adapter.dispose(); stepper.close(); }
 }
 function compareKps(ref, gpu) {
@@ -1101,6 +1104,7 @@ async function backendCheck(ctx, model, backend, k, st, label) {
   setBig("Проверка модели", `${label}: правильность на видеокарте (~20 с)`);
   setStatus(`Проверка правильности: ${model.id} · ${backend} против ${CPU_OF[model.runtime]}`);
   const doc = segDoc(ctx, { modelObj: model, backend, model: { id: model.id } }, "frames", { condition: "backend-check", config_index: k });
+  const tCheck = now();
   try {
     if (!cpuRefCache.has(model.id)) cpuRefCache.set(model.id, await runOnCheckFrames(ctx, model, CPU_OF[model.runtime], v.blob));
     const ref = cpuRefCache.get(model.id), gpu = await runOnCheckFrames(ctx, model, backend, v.blob);
@@ -1110,7 +1114,11 @@ async function backendCheck(ctx, model, backend, k, st, label) {
     // эталон на процессоре не нашёл человека ни на одном кадре — сравнивать не с чем: конфигурацию не пропускаем, но отмечаем
     if (!m.found_cpu) { m.pass = true; m.inconclusive = true; }
     Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: v.name });
-    doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
+    doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps,
+      seek_ms: f.seek_ms, infer_ms: f.infer_ms, seek_ms_cpu: ref.frames[j].seek_ms, infer_ms_cpu: ref.frames[j].infer_ms }));
+    doc.cold_start = gpu.cold_start || null;
+    doc.params.cold_start_cpu = ref.cold_start || null;
+    doc.params.check_s = round((now() - tCheck) / 1000, 1);
     if (m.inconclusive) { doc.status = "failed"; doc.error = "проверка не дала результата: на процессоре человек не найден ни на одном кадре"; }
     else if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
     st.checks[k] = { pass: m.pass, run_id: doc.run_id, ...m };

@@ -948,6 +948,94 @@ async function ensureCamera() {
   } catch (e) { return e || new Error("нет доступа к камере"); }
 }
 
+// ---------------------------------------------------------------- проверка правильности GPU-бэкендов
+// На части телефонов GPU-бэкенд работает, но считает неверно (Galaxy A72, WebGPU, 11.12.2026: RTMPose-t — 8 уверенных
+// точек из 17 на каждом кадре, YOLO — человек не найден ни разу; на WASM у той же модели 17 из 17).
+// До подходов каждая конфигурация на видеокарте прогоняется на тех же кадрах тестового ролика, что и та же модель
+// на процессоре (эталон: CPU/WASM совпадает с Python-реализацией, R1.5), в режиме «каждый кадр отдельно».
+// Расхождение — конфигурация пропускается, в результатах condition = "backend-check" с цифрами.
+const CHECK_T = SHORT ? [1.5, 2.5] : [3.5, 4.5, 5.5, 6.5, 7.5];
+const GPU_BACKENDS = new Set(["webgl", "webgpu", "gpu"]);
+const CPU_OF = { "mediapipe-tasks-vision": "cpu", tfjs: "wasm", "onnxruntime-web": "wasm" };
+const cpuRefCache = new Map();
+async function runOnCheckFrames(ctx, model, backend, blob) {
+  const stepper = new FileStepper($("video2"));
+  let adapter = null;
+  try {
+    await stepper.open(blob);
+    await stepper.seekExact(CHECK_T[0]);
+    const doc0 = baseDoc(ctx, model, backend, "frames");
+    adapter = await setupAdapter(ctx, doc0, model, backend, { mode: "image", detInterval: 1 }, stepper.v, null);
+    const out = [];
+    for (const t of CHECK_T) {
+      const vt = await stepper.seekExact(t);
+      adapter.reset();
+      const r = await withTimeout(adapter.estimate(stepper.v, now()), FRAME_TIMEOUT_MS, "кадр");
+      out.push({ t: round(vt, 3), kps: r.kps ? roundKps(r.kps) : null });
+    }
+    return { frames: out, model: doc0.model };
+  } finally { if (adapter) adapter.dispose(); stepper.close(); }
+}
+function compareKps(ref, gpu) {
+  let found = 0, agree = 0;
+  const errs = [], nRef = [], nGpu = [];
+  for (let i = 0; i < ref.length; i++) {
+    const a = ref[i].kps, b = gpu[i].kps;
+    if (a) found++;
+    if (!a || !b) continue;
+    agree++;
+    const ok = a.map((p) => p[2] >= 0.3);
+    const xs = a.filter((_, j) => ok[j]).map((p) => p[0]), ys = a.filter((_, j) => ok[j]).map((p) => p[1]);
+    const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1;
+    for (let j = 0; j < a.length; j++) if (ok[j]) errs.push(Math.hypot(a[j][0] - b[j][0], a[j][1] - b[j][1]) / diag);
+    nRef.push(ok.filter(Boolean).length); nGpu.push(b.filter((p) => p[2] >= 0.3).length);
+  }
+  const med = (v) => (v.length ? v.slice().sort((x, y) => x - y)[Math.floor(v.length / 2)] : null);
+  const m = { frames: ref.length, found_cpu: found, found_both: agree, median_err: med(errs) === null ? null : round(med(errs), 4),
+    points_cpu: med(nRef), points_gpu: med(nGpu) };
+  // норма: человек найден там же, где на процессоре; точки на месте (медиана отклонения < 5 % диагонали человека);
+  // уверенных точек не меньше, чем на процессоре, минус 3
+  m.pass = found === 0 || (agree >= found - 1 && m.median_err !== null && m.median_err < 0.05 && m.points_gpu >= m.points_cpu - 3);
+  return m;
+}
+async function backendChecks(ctx, list, st) {
+  const todo = list.filter(({ model, backend, k }) => model && GPU_BACKENDS.has(backend) && !(st.checks || {})[k]);
+  if (!todo.length) return;
+  const vid = (S.cfg.media || []).find((m) => m.kind === "video" && m.name === "exercise-mix") || (S.cfg.media || []).find((m) => m.kind === "video");
+  if (!vid) return;
+  let blob;
+  try { blob = await (await fetch(abs(vid.url))).blob(); } catch { return; }
+  st.checks = st.checks || {};
+  for (let i = 0; i < todo.length && !S.stop; i++) {
+    const { model, backend, k } = todo[i];
+    setBig("Проверка моделей", `правильность на видеокарте: ${i + 1} из ${todo.length}`);
+    setStatus(`Проверка правильности: ${model.id} · ${backend} против ${CPU_OF[model.runtime]}`); setBar(i / todo.length);
+    const doc = segDoc(ctx, { modelObj: model, backend, model: { id: model.id } }, "frames", { condition: "backend-check", config_index: k });
+    try {
+      const key = model.id;
+      if (!cpuRefCache.has(key)) cpuRefCache.set(key, await runOnCheckFrames(ctx, model, CPU_OF[model.runtime], blob));
+      const ref = cpuRefCache.get(key), gpu = await runOnCheckFrames(ctx, model, backend, blob);
+      doc.model = structuredClone(gpu.model);
+      const m = compareKps(ref.frames, gpu.frames);
+      Object.assign(doc.params, { reference_backend: CPU_OF[model.runtime], check: m, probe_video: vid.name });
+      doc.frames = gpu.frames.map((f, j) => ({ i: j, media_time_s: f.t, kps: f.kps, kps_cpu: ref.frames[j].kps }));
+      if (!m.pass) { doc.status = "failed"; doc.error = `неверный результат на ${backend}: найден ${m.found_both} из ${m.found_cpu}, отклонение ${m.median_err}, уверенных точек ${m.points_gpu} против ${m.points_cpu}`; }
+      st.checks[k] = { pass: m.pass, run_id: doc.run_id, ...m };
+    } catch (e) {
+      doc.status = "failed"; doc.error = "проверка не выполнилась: " + String(e && e.message || e);
+      st.checks[k] = { pass: true, error: doc.error };   // проверка не удалась — конфигурацию не пропускаем
+    }
+    await send(doc);
+    if (!st.checks[k].pass && !(st.done[k] && st.done[k].live)) {
+      const attempt = (st.attempts[k] || 0) + 1;
+      st.attempts[k] = attempt;
+      st.done[k] = { live: true, attempt, failed: "wrong-output", recordings: [], replay_all: null };
+      S.errors.push(`${model.id} · ${backend}: ${doc.error} — пропущена`);
+    }
+  }
+  await checkpoint();
+}
+
 async function start(resumeSid) {
   if (S.running) return;
   S.running = true; S.stop = false;
@@ -998,6 +1086,7 @@ async function start(resumeSid) {
     say("Короткий замер до начала упражнений. Можно пока занять место у стула");
     await heatProbe(ctx, resumeSid ? "resume-start" : "start");
     await checkpoint();
+    await backendChecks(ctx, list, st);
   }
   try {
     for (const { model, backend, k } of list) {

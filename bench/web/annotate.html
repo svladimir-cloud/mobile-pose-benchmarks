@@ -33,6 +33,10 @@
   .bar { height:8px; background:var(--line); border-radius:6px; overflow:hidden; margin:6px 0; }
   .bar > div { height:100%; width:0; background:var(--ok); }
   .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  #strip { display:flex; flex-wrap:wrap; gap:3px; margin-top:8px; }
+  #strip i { width:14px; height:14px; border-radius:3px; background:var(--line); cursor:pointer; }
+  #strip i.done { background:var(--ok); } #strip i.skipped { background:#eab308; } #strip i.cur { outline:2px solid var(--acc); outline-offset:1px; }
+  #strip b { width:100%; font-size:12px; font-weight:400; color:var(--muted); margin-top:4px; }
   kbd { font:12px ui-monospace, monospace; border:1px solid var(--line); border-radius:4px; padding:0 4px; }
   @media (max-width: 800px) { main { flex-direction:column; height:auto; } #stageWrap { height:70vh; } aside { width:auto; } }
 </style>
@@ -50,7 +54,9 @@
         <div class="row"><button id="btnPrev">← Назад</button><button id="btnNext">Дальше →</button></div>
         <button class="main" id="btnDone">Готово, следующий <kbd>Enter</kbd></button>
         <div class="row"><button id="btnReset">Вернуть точки модели</button><button id="btnCopyPrev">Как на прошлом кадре</button></div>
-        <div class="row"><label class="muted"><input type="checkbox" id="onlyTodo" checked> только неразмеченные</label></div>
+        <div class="row"><button id="btnSkip">Сложный — пропустить</button><button id="btnDownload">Скачать разметку</button></div>
+        <div class="row"><label class="muted"><input type="checkbox" id="onlyTodo" checked> «Дальше» — только неразмеченные</label></div>
+        <div id="strip" title="Кадры: зелёный — размечен, жёлтый — пропущен, серый — не размечен. Щелчок — открыть кадр."></div>
       </div>
     </div>
     <div class="card" id="pointsCard" hidden>

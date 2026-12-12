@@ -245,7 +245,7 @@ async function open(i) {
   if (S.ann && S.ann.status === "done") S.prevAnn = S.ann;
   S.cur = i; S.img = img; S.ann = ann; S.sel = 0; S.t0 = performance.now();
   cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-  $("frameInfo").textContent = `Кадр ${i + 1} из ${S.index.frames.length} · ${f.label} · ${f.t.toFixed(2)} с записи · ${ann.status === "done" ? "размечен ✓" : "предразметка " + (ann.prefill && ann.prefill.model || "")}`;
+  $("frameInfo").textContent = `Кадр ${i + 1} из ${S.index.frames.length} · ${f.label} · ${f.t.toFixed(2)} с записи · ${ann.status === "done" ? "размечен ✓" : ann.status === "skipped" ? "пропущен (сложный)" : "предразметка " + (ann.prefill && ann.prefill.model || "")}`;
   $("pointsCard").hidden = false; $("nav").hidden = false;
   renderTable(); draw(); await updateProgress();
 }
@@ -259,20 +259,58 @@ async function save(status) {
 }
 async function done() {
   try { await save("done"); } catch (e) { setProgress(null, String(e.message || e)); return; }
-  S.doneSet.add(S.ann.id);
+  S.status.set(S.ann.id, "done");
   await go(+1);
 }
+async function skip() {
+  try { await save("skipped"); } catch (e) { setProgress(null, String(e.message || e)); return; }
+  S.status.set(S.ann.id, "skipped");
+  await go(+1);
+}
+const isTodo = (id) => !["done", "skipped"].includes(S.status.get(id));
+// «Дальше» с галочкой — следующий неразмеченный по кругу (после последнего — с начала списка);
+// когда неразмеченных нет — пропущенные; «Назад» — просто предыдущий кадр
 async function go(d) {
-  const fr = S.index.frames, only = $("onlyTodo").checked;
-  for (let j = S.cur + d; j >= 0 && j < fr.length; j += d) {
-    if (!only || d < 0 || !S.doneSet.has(fr[j].id)) return open(j);
+  const fr = S.index.frames, n = fr.length, only = $("onlyTodo").checked;
+  if (d < 0 || !only) {
+    const j = S.cur + d;
+    if (j >= 0 && j < n) return open(j);
+    return;
+  }
+  for (const want of [isTodo, (id) => S.status.get(id) === "skipped"]) {
+    for (let s = 1; s <= n; s++) {
+      const j = (S.cur + s) % n;
+      if (j !== S.cur && want(fr[j].id)) return open(j);
+    }
   }
   await updateProgress();
-  if (d > 0) setProgress(1, `Размечено ${S.doneSet.size} из ${fr.length}. Неразмеченных дальше нет — снимите «только неразмеченные», чтобы пройтись снова.`);
+  setProgress(1, `Все кадры (${n}) размечены ✓ Нажмите «Скачать разметку» или пришлите архив с сервера.`);
 }
 async function updateProgress() {
-  const n = S.index.frames.length;
-  setProgress(S.doneSet.size / n, `Размечено ${S.doneSet.size} из ${n}`);
+  const fr = S.index.frames, n = fr.length;
+  const nd = fr.filter((f) => S.status.get(f.id) === "done").length, ns = fr.filter((f) => S.status.get(f.id) === "skipped").length;
+  setProgress(nd / n, `Размечено ${nd} из ${n}` + (ns ? `, пропущено ${ns}` : "") + `, осталось ${n - nd - ns}`);
+  renderStrip();
+}
+function renderStrip() {
+  const fr = S.index.frames;
+  let html = "", last = null;
+  fr.forEach((f, i) => {
+    if (f.label !== last) { html += `<b>${f.label}</b>`; last = f.label; }
+    const st = S.status.get(f.id);
+    html += `<i data-i="${i}" class="${st === "done" ? "done" : st === "skipped" ? "skipped" : ""}${i === S.cur ? " cur" : ""}" title="${i + 1}: ${f.t.toFixed(2)} с"></i>`;
+  });
+  $("strip").innerHTML = html;
+  for (const el of $("strip").querySelectorAll("i")) el.onclick = () => open(+el.dataset.i);
+}
+// вся разметка одним JSON-файлом (кадры остаются на сервере; для оценки их присылать архивом с сервера)
+async function download() {
+  const docs = (await Promise.all(S.index.frames.map((f) => getJson(`media/recordings/gt/${f.id}.json`)))).filter(Boolean);
+  const blob = new Blob([JSON.stringify({ index: S.index, annotations: docs, exported_at: new Date().toISOString() }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `mpb-gt-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function setProgress(frac, text) {
   if (frac != null) $("bar").style.width = Math.round(100 * frac) + "%";
@@ -281,6 +319,8 @@ function setProgress(frac, text) {
 
 $("btnPrepare").onclick = () => prepareAll().catch((e) => { setProgress(null, "Ошибка: " + (e.message || e)); $("btnPrepare").disabled = false; });
 $("btnDone").onclick = done;
+$("btnSkip").onclick = skip;
+$("btnDownload").onclick = () => download().catch((e) => setProgress(null, "Ошибка: " + (e.message || e)));
 $("btnNext").onclick = () => go(+1);
 $("btnPrev").onclick = () => go(-1);
 $("btnReset").onclick = () => {
@@ -297,12 +337,12 @@ $("btnCopyPrev").onclick = () => {
 
 async function start() {
   const have = await existing();
-  S.doneSet = new Set([...have].filter(([, s]) => s === "done").map(([id]) => id));
+  S.status = have;
   const missing = S.index.frames.filter((f) => !have.has(f.id)).length;
   $("btnPrepare").hidden = missing === 0;
   if (missing) setProgress(0, `Кадров в списке: ${S.index.frames.length}, не подготовлено: ${missing}. Подготовка займёт несколько минут (видео скачиваются с сервера, точки ставит модель).`);
   else {
-    const first = S.index.frames.findIndex((f) => !S.doneSet.has(f.id));
+    const first = S.index.frames.findIndex((f) => isTodo(f.id));
     await open(first >= 0 ? first : 0);
   }
 }

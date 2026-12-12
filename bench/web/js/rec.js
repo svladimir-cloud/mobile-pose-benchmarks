@@ -43,7 +43,7 @@ const THREADS_MANUAL = parseInt(QS.get("threads") || "", 10) || null;   // threa
 const DEFAULT_CONFIGS = [
   ["blazepose-lite", ["gpu", "cpu"]], ["blazepose-full", ["cpu"]],
   ["movenet-lightning", ["webgl"]], ["movenet-lightning", ["wasm"]],
-  ["rtmpose-t", ["wasm"]], ["rtmpose-t", ["webgpu"]],
+  ["rtmpose-t", ["wasm"]],   // RTMPose-t WebGPU убрана 12.12.2026: в 3–4,7 раза медленнее WASM на POCO, A72, iPhone; на A72 неверна
   ["yolo11n-pose-320", ["webgpu", "wasm"]],
 ];
 

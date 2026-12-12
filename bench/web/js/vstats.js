@@ -137,14 +137,17 @@ export function frameStats(times, from = 0, to = Infinity, expectedFps = null) {
   const sorted = [...gaps].sort((a, b) => a - b);
   const q = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null);
   const span = Number.isFinite(to) ? to - from : (ts.length > 1 ? ts[ts.length - 1] - ts[0] : 0);
-  const exp = expectedFps ? 1000 / expectedFps : null;
+  // номинальная частота: заявленная камерой, но не выше видимой по медиане пауз (S24 заявляет 60, а отдаёт 30)
+  const p50 = q(0.5);
+  const nominal = p50 ? Math.min(expectedFps || Infinity, 1000 / p50) : expectedFps;
+  const exp = nominal ? 1000 / nominal : null;
   const r = (x, n = 1) => (x == null ? null : Math.round(x * 10 ** n) / 10 ** n);
   return {
     frames: ts.length, total_frames: all.length, window_s: r(span, 3),
-    fps: span > 0 ? r(ts.length / span, 2) : null,
+    fps: span > 0 ? r(ts.length / span, 2) : null, nominal_fps: nominal ? r(nominal, 2) : null,
     gap_ms_p50: r(q(0.5)), gap_ms_p95: r(q(0.95)), gap_ms_max: r(sorted.length ? sorted[sorted.length - 1] : null),
-    // паузы длиннее двух заявленных кадров (по умолчанию — длиннее 66 мс): «рывки» на видео
-    gaps_long: gaps.filter((g) => g > (exp ? 2 * exp : 66.7)).length,
+    // паузы длиннее 1,5 номинального периода кадра (пропущен хотя бы один кадр): «рывки» на видео
+    gaps_long: gaps.filter((g) => g > (exp ? 1.5 * exp : 50)).length,
   };
 }
 

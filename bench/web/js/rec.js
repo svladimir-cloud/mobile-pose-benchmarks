@@ -114,7 +114,7 @@ function threadable(model, backend) {
 }
 function lowRecFps(info) {
   const fs = info && info.frame_stats;
-  return !!fs && fs.fps != null && fs.fps < REC_FPS_MIN_FRAC * (info.fps || 30);
+  return !!fs && fs.fps != null && fs.fps < REC_FPS_MIN_FRAC * (fs.nominal_fps || info.fps || 30);
 }
 function noteChoppy(st, k, model, backend, info) {
   const forced = SHORT && QS.get("forcechoppy") === model.id;   // только проверка стенда: имитация прерывистой записи

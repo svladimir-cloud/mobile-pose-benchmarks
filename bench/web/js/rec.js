@@ -1,13 +1,14 @@
-// Протокол «камера с записью / без записи / те же кадры записи / все кадры записи»
+// Протокол rec-v1: живые подходы с записью видео и прогон всех кадров каждой записи
 // (docs/plan_realtime_recording.md). Одна кнопка: страница сама проводит подходы, подаёт голосом и
 // сигналами команды, гоняет записи и отправляет результаты.
 //
 // На каждую конфигурацию «модель × бэкенд» (порядок конфигураций случайный, seed сохраняется):
-//   живые подходы по схеме ABBA (A/B = с записью / без записи; что первое — чередуется по конфигурациям),
-//   между подходами отдых. После всех подходов каждая запись прогоняется по тем же кадрам, что вживую («по часам» — убран 12.12.2026).
-// В конце (человек уже не нужен) — все кадры первой записи каждой конфигурации (1б).
-// Параметры адресной строки (необязательно): rep=1..4 (повторов пары, по умолчанию 2), facing=environment,
-// models=id:backend,id:backend…, short=1 (короткие отрезки — только проверка стенда), env=…, label=…
+//   с 12.12.2026 — rep подходов, все с записью (до этого — ABBA с записью / без записи; адрес norec=1),
+//   между подходами отдых. После всех подходов (человек уже не нужен) — все кадры каждой записи (1б);
+//   кадры записи сопоставляются с живыми при анализе (tools/rec_summary.py). «По часам» и «те же кадры» убраны 12.12.2026.
+// Параметры адресной строки (необязательно): rep=1..4 (подходов на конфигурацию, по умолчанию 2), facing=environment,
+// models=id:backend,id:backend…, short=1 (короткие отрезки — только проверка стенда), env=…, label=…,
+// norec=1 (прежняя схема ABBA: rep пар «с записью / без записи»),
 // threads=N (весь сеанс с N потоками WASM), tthreads=N (потоков в проверке «меньше потоков», по умолчанию 2)
 import { detectCapabilities, detectDevice, fallbackLabel, heapMb, readBattery } from "./caps.js";
 import { preferredBackends, setWasmThreads, wasmThreadsDefault, wasmThreadsLocked } from "./models.js";
@@ -19,6 +20,9 @@ const $ = (id) => document.getElementById(id);
 const QS = new URLSearchParams(location.search);
 const SHORT = QS.get("short") === "1";
 const REPEATS = Math.min(4, Math.max(1, parseInt(QS.get("rep") || "2", 10) || 2));
+// Схема подходов (с 12.12.2026): "rec" — REPEATS подходов на конфигурацию, все с записью (цена записи ≈ 0 на POCO, A72,
+// iPhone); "abba" — прежняя схема с записью / без записи по ABBA (REPEATS пар; адрес norec=1; у старых сеансов).
+const SCHEME = QS.get("norec") === "1" ? "abba" : "rec";
 const FACING = QS.get("facing") === "environment" ? "environment" : "user";
 // Упражнение: подъём со стула, руки скрещены на груди, корпус под ~45° к телефону; темп задают сигналы.
 const EX = SHORT
@@ -138,8 +142,15 @@ function pendingFallback(st) {
   });
 }
 
+const setsPerConfig = (scheme, reps) => (scheme === "abba" ? 2 * reps : reps);
+// нужен ли ещё прогон «все кадры» этой записи: схема "rec" — каждая запись; старые сеансы — первая запись конфигурации
+function needAll(st, d, r) {
+  if ((st.scheme || "abba") === "rec") return !r.all;
+  return r.repeat === 1 && !d.replay_all;
+}
 function estimateMin(n) {
-  const live = 2 * REPEATS * (EX.pre + MEASURE_S) + (2 * REPEATS - 1) * EX.rest;
+  const m = setsPerConfig(SCHEME, REPEATS);
+  const live = m * (EX.pre + MEASURE_S) + (m - 1) * EX.rest;
   return Math.round((EX.first + 60 + n * (20 + live)) / 60);   // + замер нагрева в начале; прогоны записей — потом, без человека
 }
 
@@ -152,7 +163,7 @@ async function init() {
   $("devLabel").value = QS.get("label") || await deviceLabel(device);
   const list = configs();
   const recOk = typeof MediaRecorder !== "undefined";
-  $("plan").textContent = `${list.length} конфигураций × ${2 * REPEATS} подходов по ${MEASURE_S} с · с вами ≈ ${estimateMin(list.length)} мин, потом телефон досчитывает сам`;
+  $("plan").textContent = `${list.length} конфигураций × ${setsPerConfig(SCHEME, REPEATS)} подходов по ${MEASURE_S} с · с вами ≈ ${estimateMin(list.length)} мин, потом телефон досчитывает сам`;
   if (!list.length) { $("btnStart").disabled = true; $("plan").textContent = "Нет доступных моделей"; }
   if (!recOk) $("plan").textContent += " · запись видео в этом браузере недоступна — будут только подходы без записи";
   $("btnStart").onclick = () => start(null);
@@ -195,7 +206,7 @@ async function findResumable() {
     S.resumeSid = x.session_id;
     const when = x.updated_at ? new Date(x.updated_at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
     $("resumeText").textContent = x.fallback
-      ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: модель, которая неверно считала на видеокарте, будет сделана на процессоре (4 подхода).`
+      ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: модель, которая неверно считала на видеокарте, будет сделана на процессоре.`
       : x.threads
       ? `Сеанс (${when}${x.label ? ", " + x.label : ""}) можно дополнить: видео записывалось рывками — проверка тех же моделей с ${x.tthreads} потоками процессора (${x.threads} мод. × 2 подхода, ≈ ${2 * x.threads + 1} мин).`
       : `Есть незавершённый сеанс (${when}${x.label ? ", " + x.label : ""}): подходы выполнены для ${x.n_live} из ${x.n_configs} моделей, проверка записей — ${x.n_all} из ${x.n_need_all}. Можно продолжить с места остановки.`;
@@ -1187,7 +1198,7 @@ async function start(resumeSid) {
       protocol: "rec-v1", session_id: S.sessionId, seed: S.seed, created_at: new Date().toISOString(),
       device: { label: device.user_label, ua: navigator.userAgent, platform: device.platform, platform_version: device.platform_version,
         browser: device.browser, browser_version: device.browser_version },
-      repeats: REPEATS, short: SHORT, exercise: EX, facing: FACING,
+      repeats: REPEATS, scheme: SCHEME, short: SHORT, exercise: EX, facing: FACING,
       configs: list.map((x) => ({ model: x.model.id, backend: x.backend, alts: x.alts })), done: {}, attempts: {}, finished: false,
       wasm_threads: THREADS_MANUAL || undefined,
     };
@@ -1324,7 +1335,8 @@ async function start(resumeSid) {
       st.attempts[k] = attempt;
       const A = k % 2 === 0 ? "live-rec" : "live-norec", B = A === "live-rec" ? "live-norec" : "live-rec";
       const order = [];
-      for (let r = 1; r <= reps; r++) order.push(...(r % 2 ? [[A, r], [B, r]] : [[B, r], [A, r]]));
+      if ((st.scheme || "abba") === "rec") for (let r = 1; r <= reps; r++) order.push(["live-rec", r]);
+      else for (let r = 1; r <= reps; r++) order.push(...(r % 2 ? [[A, r], [B, r]] : [[B, r], [A, r]]));
       const res = await runSets({ model, backend, k, label, order, attempt });
       if (res.failed) {
         st.done[k] = { live: true, attempt, failed: res.failed, recordings: [], replay_all: null };
@@ -1383,8 +1395,9 @@ async function start(resumeSid) {
         const rec = { name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: r.repeat, liveRunId: r.live_run_id, ref: r };
         // прогон «по часам» (replay-stream) убран 12.12.2026: не заменяет живую камеру (на трёх телефонах расхождение
         // разного знака), а в Safari из-за перемотки назад на каждом кадре идёт до 45 мин на запись; код режима оставлен
-        if (!r.same) items.push({ mode: "same", rec });
-        if (r.repeat === 1 && !d.replay_all) items.push({ mode: "all", rec });
+        // «те же кадры» (replay-same) убраны 12.12.2026: кадры записи сопоставляются с живыми при анализе по общему сдвигу
+        // (tools/rec_summary.py), по прогону «все кадры» — он теперь делается по каждой записи (у старых сеансов — по первой)
+        if (needAll(st, d, r)) items.push({ mode: "all", rec });
       }
       if (items.length) tasks.push({ k, model, backend, attempt: d.attempt, items });
     }
@@ -1398,7 +1411,8 @@ async function start(resumeSid) {
         // считает неверно — прогоны записей пропустить (время неверного счёта ни с чем не сравнить)
         if (GPU_BACKENDS.has(t.backend) && !(await backendCheck(ctx, t.model, t.backend, t.k, st, `Модель ${t.k + 1}`))) {
           for (const { mode, rec } of t.items) {
-            if (mode === "all") st.done[t.k].replay_all = "skipped-wrong-output"; else rec.ref[mode] = "skipped-wrong-output";
+            rec.ref[mode] = "skipped-wrong-output";
+            if (mode === "all" && rec.repeat === 1) st.done[t.k].replay_all = "skipped-wrong-output";
           }
           st.done[t.k].wrong_output = true;
           S.errors.push(`${t.model.id} · ${t.backend}: результат неверный — прогоны записей пропущены`);
@@ -1438,7 +1452,10 @@ async function start(resumeSid) {
             if (coldStart) { d.cold_start = coldStart; coldStart = null; }
             d.params.config_index = t.k; d.params.config_attempt = t.attempt;
             await send(d);
-            if (d.status === "ok") { if (mode === "stream") rec.ref.stream = d.run_id; else if (mode === "same") rec.ref.same = d.run_id; else st.done[t.k].replay_all = d.run_id; }
+            if (d.status === "ok") {
+              rec.ref[mode] = d.run_id;
+              if (mode === "all" && rec.repeat === 1) st.done[t.k].replay_all = d.run_id;   // как в старых сеансах
+            }
           } else if (!S.stop) {
             d = segDoc(ctx, { ...base0, model: modelInfo || { id: t.model.id } }, mode === "stream" ? "speed" : "frames",
               { condition: "replay-" + mode, repeat: rec.repeat, config_index: t.k, config_attempt: t.attempt, attempts: 3 });
@@ -1454,8 +1471,7 @@ async function start(resumeSid) {
     }
     if (!S.stop) { setBig("Можно отдыхать", "замер нагрева в конце"); await heatProbe(ctx, "end"); }
     st.finished = list.every(({ model, k }) => !model || (st.done[k] && st.done[k].live &&
-      (st.done[k].recordings || []).every((r) => r.same) &&
-      (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
+      (st.done[k].recordings || []).every((r) => !needAll(st, st.done[k], r))));
   } catch (e) {
     const msg = String(e && e.message || e);
     S.errors.push(msg);

@@ -5,7 +5,9 @@
 По каждому сеансу (устройство) и конфигурации «модель × бэкенд»:
   • живые подходы без записи / с записью — медиана времени на кадр (среднее по повторам) и разница (цена записи);
   • «по часам» (replay-stream) — разница с живыми без записи;
-  • «те же кадры» (replay-same) — покадрово с живым подходом, который дал запись (разница источника кадра);
+  • «те же кадры» (replay-same, до 12.12.2026) — покадрово с живым подходом, который дал запись (разница источника кадра);
+  • совмещение живых кадров с прогоном «все кадры» той же записи: общий сдвиг времени, доля сопоставленных кадров,
+    отклонение точек (с 12.12.2026 вместо «тех же кадров»);
   • «все кадры» (replay-all) — частота кадров записи и скорость офлайн-обработки;
   • правильность: проверка GPU-бэкенда (backend-check), уверенных точек (score ≥ 0,3) в живых подходах;
   • фактическая частота камеры (если сохранялась), замеры нагрева.
@@ -17,6 +19,8 @@ import argparse
 import glob
 import json
 import os
+import bisect
+import math
 import statistics as st
 
 
@@ -57,6 +61,63 @@ def load(folder):
         except Exception:  # noqa: BLE001
             pass
     return docs, state
+
+
+def kps_dev(a, b, thr=0.3):
+    """Медиана расстояния между точками двух кадров в долях диагонали фигуры (по уверенным точкам обоих)."""
+    if not a or not b:
+        return None
+    xs = [p[0] for p in a if p[2] >= thr]
+    ys = [p[1] for p in a if p[2] >= thr]
+    if len(xs) < 5:
+        return None
+    diag = math.hypot(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
+    ds = [math.hypot(p[0] - q[0], p[1] - q[1]) for p, q in zip(a, b) if p[2] >= thr and q[2] >= thr]
+    return st.median(ds) / diag if ds else None
+
+
+def align(live, allrun, lo=-0.5, hi=0.3, step=1 / 120, tol=0.02):
+    """Совмещение живого подхода с прогоном «все кадры» той же записи.
+
+    Время кадров записи (media_time_s от начала упражнения) может быть сдвинуто относительно живых (в Chrome на Android
+    на 0,1–0,2 с). Подбирается один общий сдвиг на всю запись, при котором медиана отклонения точек минимальна;
+    затем каждый живой кадр сопоставляется с ближайшим кадром записи (не дальше tol). Возвращает сдвиг (мс),
+    долю сопоставленных живых кадров, медиану и 95-й процентиль отклонения точек (доля диагонали фигуры)."""
+    rf = sorted((f for f in (allrun.get("frames") or []) if f.get("kps")), key=lambda f: f["media_time_s"])
+    lf = [f for f in (live.get("frames") or []) if f.get("kps")]
+    if len(rf) < 20 or len(lf) < 20:
+        return None
+    rt = [f["media_time_s"] for f in rf]
+
+    def pairs(off):
+        out = []
+        for f in lf:
+            t = f["media_time_s"] + off
+            j = bisect.bisect_left(rt, t)
+            c = [k for k in (j - 1, j) if 0 <= k < len(rt)]
+            if not c:
+                continue
+            k = min(c, key=lambda i: abs(rt[i] - t))
+            if abs(rt[k] - t) <= tol:
+                x = kps_dev(f["kps"], rf[k]["kps"])
+                if x is not None:
+                    out.append(x)
+        return out
+
+    best = None
+    n = int(round((hi - lo) / step))
+    for i in range(n + 1):
+        off = lo + i * step
+        v = pairs(off)
+        if len(v) >= 0.5 * len(lf):
+            m = st.median(v)
+            if best is None or m < best[0]:
+                best = (m, off, v)
+    if best is None:
+        return None
+    m, off, v = best
+    q95 = st.quantiles(v, n=20)[18] if len(v) >= 20 else None
+    return {"offset_ms": 1000 * off, "matched": len(v) / len(lf), "dev": m, "dev95": q95}
 
 
 def points_ok(doc):
@@ -133,6 +194,17 @@ def session_report(folder):
         name = f"{k + 1}. {mid} {be}" + (f"×{thr:.0f}" if thr else "") + (f" (было {fb})" if fb else "") + (" [потоки]" if tt else "")
         print(f"{name[:30]:30} {f1(norec):>8} {f1(rec):>8} {fp(pct(norec, rec)):>6} | {f1(stream):>8} {fp(pct(norec, stream)):>6} | "
               f"{f1(same_rep):>8} {fp(pct(same_live, same_rep)):>6} | {f1(rec_fps):>5}{('/' + f1(gap_max, 0)) if gap_max is not None else '':>5} {f1(off_fps):>7} | {f1(pts):>5} {f1(cam):>7} | {chs}")
+    # совмещение живых подходов с записью и прогонов «все кадры» тех же записей (одинаковые ли кадры и точки)
+    al = []
+    for key in sorted(cfg):
+        for x in cfg[key].get("replay-all", []):
+            live = by_id.get((x.get("params") or {}).get("live_run_id"))
+            a = align(live, x) if live else None
+            if a:
+                al.append(f"{key[0] + 1}.{(x.get('params') or {}).get('repeat')} {a['offset_ms']:+.0f} мс, {100 * a['matched']:.0f} %, "
+                          f"{100 * a['dev']:.2f} % / {100 * (a['dev95'] or 0):.1f} %")
+    if al:
+        print("живые кадры ↔ «все кадры» (конф.повтор: сдвиг, сопоставлено, откл. точек медиана / 95 %):", " | ".join(al))
     probes = [d for d in docs if (d.get("params") or {}).get("condition") == "heat-probe" and d.get("status") == "ok"]
     if probes:
         rows = {}

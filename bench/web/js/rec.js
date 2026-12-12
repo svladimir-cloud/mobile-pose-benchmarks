@@ -1,10 +1,10 @@
-// Протокол «камера с записью / без записи / запись по виртуальным часам / все кадры записи»
+// Протокол «камера с записью / без записи / те же кадры записи / все кадры записи»
 // (docs/plan_realtime_recording.md). Одна кнопка: страница сама проводит подходы, подаёт голосом и
 // сигналами команды, гоняет записи и отправляет результаты.
 //
 // На каждую конфигурацию «модель × бэкенд» (порядок конфигураций случайный, seed сохраняется):
 //   живые подходы по схеме ABBA (A/B = с записью / без записи; что первое — чередуется по конфигурациям),
-//   между подходами отдых; затем камера выключается, и каждая запись прогоняется по виртуальным часам (1а).
+//   между подходами отдых. После всех подходов каждая запись прогоняется по тем же кадрам, что вживую («по часам» — убран 12.12.2026).
 // В конце (человек уже не нужен) — все кадры первой записи каждой конфигурации (1б).
 // Параметры адресной строки (необязательно): rep=1..4 (повторов пары, по умолчанию 2), facing=environment,
 // models=id:backend,id:backend…, short=1 (короткие отрезки — только проверка стенда), env=…, label=…
@@ -278,6 +278,7 @@ class Recorder {
       const bad = (e) => { if (!done) { done = true; rej(e && e.error ? e.error : e || new Error("ошибка MediaRecorder")); } };
       this.r.onstart = ok;
       this.r.onerror = bad;
+      this.tCall = now();   // момент вызова start(): onstart в Chrome на Android приходит с задержкой (см. offset_call_s)
       try { this.r.start(1000); } catch (e) { bad(e); return; }   // части по 1 с: запись не копится одним куском
       setTimeout(() => (this.r.state === "recording" ? ok() : bad(new Error("не перешёл в состояние recording"))), 1500);
     });
@@ -460,7 +461,9 @@ async function liveSet({ ctx, cam, adapter, base, cond, repeat, label }) {
   let blob = null;
   if (recorder) {
     blob = await recorder.stop();
-    doc.params.recording = { ...recorder.info(blob.size), offset_s: round((start - recorder.t0) / 1000, 3), duration_s: round(dur, 3) };
+    doc.params.recording = { ...recorder.info(blob.size), offset_s: round((start - recorder.t0) / 1000, 3), duration_s: round(dur, 3),
+      // то же смещение от момента вызова start() (onstart может прийти позже первого записанного кадра)
+      offset_call_s: recorder.tCall ? round((start - recorder.tCall) / 1000, 3) : null };
     // кадры в самом видео за время замера (по меткам времени контейнера, без декодирования): рывки записи
     const off = (start - recorder.t0) / 1000;
     doc.params.recording.frame_stats = await recordingFrameStats(blob, off, off + dur, recorder.settings.fps || 30);
@@ -1357,7 +1360,7 @@ async function start(resumeSid) {
       }
     }
     // Прогоны записей — после всех подходов, без человека (включая конфигурации прошлых запусков):
-    // по каждой конфигурации — все её записи по виртуальным часам (1а), затем все кадры первой записи (1б).
+    // по каждой конфигурации — все её записи по тем же кадрам, что вживую, затем все кадры первой записи (1б).
     if (!S.stop && firstDone) {
       say("Упражнения закончены. Спасибо! Дальше телефон работает сам, не блокируйте экран");
       $("stage").classList.add("covered");
@@ -1378,7 +1381,8 @@ async function start(resumeSid) {
       const items = [];
       for (const r of d.recordings || []) {
         const rec = { name: r.file.replace(/\.[^.]+$/, ""), file: r.file, info: r.info, cfgIndex: k, repeat: r.repeat, liveRunId: r.live_run_id, ref: r };
-        if (!r.stream) items.push({ mode: "stream", rec });
+        // прогон «по часам» (replay-stream) убран 12.12.2026: не заменяет живую камеру (на трёх телефонах расхождение
+        // разного знака), а в Safari из-за перемотки назад на каждом кадре идёт до 45 мин на запись; код режима оставлен
         if (!r.same) items.push({ mode: "same", rec });
         if (r.repeat === 1 && !d.replay_all) items.push({ mode: "all", rec });
       }
@@ -1450,7 +1454,7 @@ async function start(resumeSid) {
     }
     if (!S.stop) { setBig("Можно отдыхать", "замер нагрева в конце"); await heatProbe(ctx, "end"); }
     st.finished = list.every(({ model, k }) => !model || (st.done[k] && st.done[k].live &&
-      (st.done[k].recordings || []).every((r) => r.stream && r.same) &&
+      (st.done[k].recordings || []).every((r) => r.same) &&
       (st.done[k].replay_all || !(st.done[k].recordings || []).some((r) => r.repeat === 1))));
   } catch (e) {
     const msg = String(e && e.message || e);

@@ -388,12 +388,13 @@ def rec_sessions() -> list[dict]:
         except Exception:  # noqa: BLE001
             continue
         done = st.get("done") or {}
-        # прогоны записей: каждая запись по виртуальным часам + все кадры первой записи конфигурации
+        # прогоны записей: каждая запись по тем же кадрам + все кадры первой записи конфигурации
         n_need = n_rep = 0
         for d in done.values():
             recs = d.get("recordings") or []
-            n_need += 2 * len(recs) + (1 if any(r.get("repeat") == 1 for r in recs) else 0)
-            n_rep += sum(1 for r in recs if r.get("stream")) + sum(1 for r in recs if r.get("same")) + (1 if d.get("replay_all") else 0)
+            # с 12.12.2026 «по часам» (stream) не прогоняется: нужны «те же кадры» по каждой записи и «все кадры» первой
+            n_need += len(recs) + (1 if any(r.get("repeat") == 1 for r in recs) else 0)
+            n_rep += sum(1 for r in recs if r.get("same")) + (1 if d.get("replay_all") else 0)
         out.append({
             "session_id": st.get("session_id"), "label": (st.get("device") or {}).get("label"),
             "ua": (st.get("device") or {}).get("ua"), "created_at": st.get("created_at"), "updated_at": st.get("updated_at"),

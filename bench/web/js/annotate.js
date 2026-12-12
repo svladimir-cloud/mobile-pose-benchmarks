@@ -361,4 +361,54 @@ async function init() {
   setProgress(null, `${S.index.frames.length} кадров: ${labels.join(", ")}`);
   await start();
 }
-init().catch((e) => setProgress(null, "Ошибка: " + (e.message || e)));
+// ---------------------------------------------------------------- оценка моделей
+// Все модели протокола и несколько для сравнения — в режиме «изображение» на кадрах этого набора, в этом браузере
+// (точность от устройства не зависит, если бэкенд считает верно; берутся процессорные бэкенды). Результат —
+// gt/preds.json на сервере; таблицу считает tools/eval_gt.py на сервере.
+const EVAL_MODELS = ["blazepose-lite:cpu", "blazepose-full:cpu", "blazepose-heavy:cpu", "movenet-lightning:wasm", "movenet-thunder:wasm",
+  "rtmpose-t:wasm", "rtmpose-s:wasm", "rtmo-s:wasm", "yolo11n-pose-320:wasm", "yolov8n-pose-320:wasm", "yolo11n-pose:wasm"];
+async function runModel(id, backend, onFrame) {
+  const cfg = S.cfg || await getJson("api/config");
+  const index = S.index || await getJson("media/recordings/gt/index.json");
+  const m = (cfg.models || []).find((x) => x.id === id && x.ready);
+  if (!m) return { id, backend, error: "модель недоступна" };
+  const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = abs(src); });
+  const frames = index.frames;
+  let adapter;
+  try {
+    const first = await load(`media/recordings/gt/${frames[0].id}.jpg`);
+    adapter = await setupAdapter({ models: cfg.models, versions: {} }, { model: {} }, m, backend, { mode: "image", detInterval: 1 }, first, null);
+  } catch (e) { return { id, backend, error: String(e && e.message || e) }; }
+  const preds = {}, ms = [];
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    let im;
+    try { im = await load(`media/recordings/gt/${f.id}.jpg`); } catch { continue; }
+    adapter.reset();
+    const t = performance.now();
+    const r = await adapter.estimate(im, performance.now());
+    ms.push(performance.now() - t);
+    preds[f.id] = r.kps ? r.kps.map((q) => [round(q[0], 1), round(q[1], 1), round(q[2], 3)]) : null;
+    if (onFrame) onFrame(i + 1, frames.length);
+  }
+  adapter.dispose();
+  ms.sort((a, c) => a - c);
+  return { id, backend, preds, infer_ms_p50: round(ms[Math.floor(ms.length / 2)], 1) };
+}
+window.__gtRunModel = runModel;   // для tools/gt_run_models.mjs
+async function evalAll() {
+  $("btnEval").disabled = true;
+  const out = { created_at: new Date().toISOString(), env: navigator.userAgent, models: [] };
+  for (let k = 0; k < EVAL_MODELS.length; k++) {
+    const [id, backend] = EVAL_MODELS[k].split(":");
+    const r = await runModel(id, backend, (i, n) => setProgress((k + i / n) / EVAL_MODELS.length, `Оценка: ${id} (${k + 1} из ${EVAL_MODELS.length}), кадр ${i} из ${n}`));
+    out.models.push(r);
+  }
+  await putJson("preds.json", out);
+  setProgress(1, "Готово: точки моделей сохранены на сервере (gt/preds.json). Теперь посчитайте таблицу командой на сервере.");
+  $("btnEval").disabled = false;
+}
+$("btnEval").onclick = () => evalAll().catch((e) => { setProgress(null, "Ошибка оценки: " + (e.message || e)); $("btnEval").disabled = false; });
+
+// noinit=1 — страница только как среда для tools/gt_run_models.mjs (ничего не выбирает и не сохраняет)
+if (!QS.get("noinit")) init().catch((e) => setProgress(null, "Ошибка: " + (e.message || e)));

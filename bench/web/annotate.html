@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разметка точек скелета</title>
+<script src="coi-sw-register.js"></script>
+<style>
+  :root { --bg:#f6f6f3; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e3e3df; --ok:#15803d; --bad:#b91c1c; --acc:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --fg:#ededea; --muted:#a3a39e; --card:#1f1f1e; --line:#33332f; --ok:#4ade80; --bad:#f87171; --acc:#60a5fa; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+  main { display:flex; gap:14px; padding:12px; height:100vh; }
+  #stageWrap { flex:1; position:relative; background:#000; border-radius:12px; overflow:hidden; display:flex; align-items:center; justify-content:center; min-width:0; }
+  #canvas { height:100%; width:auto; max-width:100%; object-fit:contain; touch-action:none; cursor:crosshair; }
+  #loupe { position:absolute; top:10px; left:10px; width:180px; height:180px; border-radius:50%; border:3px solid #fff; box-shadow:0 2px 12px #000a; display:none; pointer-events:none; }
+  aside { width:330px; flex:none; overflow:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; }
+  h1 { font-size:18px; margin:0 0 6px; }
+  .muted { color:var(--muted); font-size:13px; }
+  button { font:inherit; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); padding:8px 10px; cursor:pointer; }
+  button.main { background:var(--acc); color:#fff; border:0; font-weight:700; padding:12px; width:100%; font-size:17px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:6px; align-items:center; margin:6px 0; }
+  .row > * { flex:1; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td { padding:3px 4px; border-bottom:1px solid var(--line); }
+  tr.sel td { background:color-mix(in srgb, var(--acc) 18%, transparent); }
+  tr { cursor:pointer; }
+  .v { display:inline-flex; gap:2px; }
+  .v span { padding:1px 6px; border-radius:6px; border:1px solid var(--line); font-size:12px; }
+  .v span.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .bar { height:8px; background:var(--line); border-radius:6px; overflow:hidden; margin:6px 0; }
+  .bar > div { height:100%; width:0; background:var(--ok); }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  kbd { font:12px ui-monospace, monospace; border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+  @media (max-width: 800px) { main { flex-direction:column; height:auto; } #stageWrap { height:70vh; } aside { width:auto; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="stageWrap"><canvas id="canvas"></canvas><canvas id="loupe" width="180" height="180"></canvas></div>
+  <aside>
+    <div class="card">
+      <h1>Разметка точек</h1>
+      <div id="status" class="muted">Загрузка…</div>
+      <div class="bar"><div id="bar"></div></div>
+      <button class="main" id="btnPrepare" hidden>Подготовить кадры</button>
+      <div id="nav" hidden>
+        <div class="row"><button id="btnPrev">← Назад</button><button id="btnNext">Дальше →</button></div>
+        <button class="main" id="btnDone">Готово, следующий <kbd>Enter</kbd></button>
+        <div class="row"><button id="btnReset">Вернуть точки модели</button><button id="btnCopyPrev">Как на прошлом кадре</button></div>
+        <div class="row"><label class="muted"><input type="checkbox" id="onlyTodo" checked> только неразмеченные</label></div>
+      </div>
+    </div>
+    <div class="card" id="pointsCard" hidden>
+      <div class="muted" id="frameInfo"></div>
+      <table id="points"></table>
+      <p class="muted">Перетаскивайте точки мышью. Выбранная точка: <kbd>V</kbd> видна, <kbd>O</kbd> закрыта (положение угадывается), <kbd>X</kbd> нет в кадре. <kbd>Tab</kbd> — следующая точка, <kbd>←</kbd>/<kbd>→</kbd> — кадры.
+      «Левый» — левый для самого человека. Синие — левые, оранжевые — правые.</p>
+    </div>
+  </aside>
+</main>
+<script type="module" src="js/annotate.js"></script>
+</body>
+</html>

@@ -185,6 +185,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/video":
             return self.save_video()
+        if path == "/api/gt/save":
+            return self.save_gt()
         if path == "/api/rec/finalize":
             sid = (parse_qs(urlparse(self.path).query).get("session") or [""])[0]
             if not re.fullmatch(r"rec-[A-Za-z0-9-]{4,60}", sid) or not (RECORDINGS / sid).is_dir():
@@ -203,6 +205,30 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(HTTPStatus.BAD_REQUEST, "ожидается JSON mpb-result")
         name = save_result(doc)
         self.send_json({"ok": True, "file": name})
+
+    def save_gt(self):
+        """Разметка точек (страница annotate.html) -> datasets/media/recordings/gt/<имя> (не в git; на сервере —
+        deploy/data/recordings/gt). Имя: index.json | <кадр>.jpg | <кадр>.json. Повторная запись заменяет файл."""
+        name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}\.(jpg|json)", name) or ".." in name:
+            return self.send_error(HTTPStatus.BAD_REQUEST, "имя: <кадр>.jpg|json")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 20 * 1024 * 1024:
+            return self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        data = self.rfile.read(n)
+        if len(data) != n:
+            return self.send_error(HTTPStatus.BAD_REQUEST, "файл передан не полностью")
+        if name.endswith(".json"):
+            try:
+                json.loads(data)
+            except Exception:  # noqa: BLE001
+                return self.send_error(HTTPStatus.BAD_REQUEST, "ожидается JSON")
+        target = RECORDINGS / "gt" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        self.send_json({"ok": True, "file": f"gt/{name}"})
 
     def save_video(self):
         """Файл сеанса со страницы rec.html -> datasets/media/recordings/<сеанс>/<имя> (не в git).
